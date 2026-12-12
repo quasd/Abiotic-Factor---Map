@@ -2,6 +2,8 @@
 
 AbioticMap adds an in-game map to Abiotic Factor. Press **M** for a map of the facility, centred on you. It fills in as you explore and as you pick up the game's paper maps. It runs on [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS), a mod loader for Unreal Engine games.
 
+Fan-made; not affiliated with or endorsed by Deep Field Games or Playstack. Abiotic Factor is their game.
+
 - Works in single player and in multiplayer. Each player installs it for themselves. Other players and the server don't need it.
 - Tested with UE4SS **v3.0.1-553-gc68f4f7**. Other UE4SS versions may not work.
 - A game update can break UE4SS or the mod. If the game crashes or the map stops working after an update, remove the mod (see [Uninstall](#uninstall)).
@@ -110,6 +112,10 @@ On Linux with the script: `./install.sh --mod-only`, which keeps them all.
 - **The game crashes at the main menu:** set `HookLoadMap = 0` in `Win64/ue4ss/UE4SS-settings.ini`. The full zip and the script already do this.
 - **The map is blank:** load a save first. The map fills in as you explore or find sector maps. To see everything, set `Config.WorldMapReveal = "all"` in `config.lua`.
 - **Reporting a problem:** press `Ctrl+F9` in game. This writes diagnostics to `UE4SS.log`; send that file.
+
+## Licence
+
+AbioticMap is released under the MIT License (see `LICENSE`).
 
 ## Credits
 

@@ -4,7 +4,7 @@
 #   tools/make_release.sh [--allow-dirty] [--version V]
 #
 # Writes two zips:
-#   dist/AbioticMap-V.zip          the mod, install.sh and INSTALL.md (UE4SS not included)
+#   dist/AbioticMap-V.zip          the mod, install.sh, INSTALL.md and LICENSE (UE4SS not included)
 #   dist/AbioticMap-V-full.zip     the same plus Win64/: UE4SS v3.0.1-553-gc68f4f7, already
 #                                  set up for this game (HookLoadMap = 0, mods.txt), with the
 #                                  mod inside. Players copy Win64/ over the game's Win64 folder.
@@ -37,11 +37,11 @@ trap 'rm -rf "$STAGE"' EXIT
 
 # Tracked files only, as committed (or as in the work tree with --allow-dirty).
 mkdir -p "$STAGE/$NAME"
-git ls-files -z mod/AbioticMap install.sh INSTALL.md | while IFS= read -r -d '' f; do
+git ls-files -z mod/AbioticMap install.sh INSTALL.md LICENSE | while IFS= read -r -d '' f; do
     mkdir -p "$STAGE/$NAME/$(dirname "$f")"
     cp -p "$f" "$STAGE/$NAME/$f"
 done
-[[ -f "$STAGE/$NAME/INSTALL.md" ]] || { echo "ERROR: INSTALL.md is not tracked" >&2; exit 1; }
+[[ -f "$STAGE/$NAME/INSTALL.md" && -f "$STAGE/$NAME/LICENSE" ]] || { echo "ERROR: INSTALL.md or LICENSE is not tracked" >&2; exit 1; }
 printf '%s\n' "$VERSION" >"$STAGE/$NAME/VERSION.txt"
 
 mkdir -p "$DIST"
