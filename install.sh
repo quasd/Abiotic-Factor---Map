@@ -213,12 +213,15 @@ do_install() {
 do_uninstall() {
     [[ -f "$MANIFEST" ]] || die "no $MANIFEST_NAME in $UE4SS_DIR; nothing installed by this script."
     local owner; owner="$(sed -n 's/^owner=//p' "$MANIFEST")"
-    if [[ -f "$MOD_DST/calibration_user.lua" ]]; then
-        local keep="$REPO_DIR/calibration/calibration_user.$(date +%Y%m%d-%H%M%S).lua"
-        say "Save your calibration -> $keep"
-        run mkdir -p "$REPO_DIR/calibration"
-        run cp "$MOD_DST/calibration_user.lua" "$keep"
-    fi
+    local own keep
+    for own in calibration_user waypoints visited; do
+        if [[ -f "$MOD_DST/$own.lua" ]]; then
+            keep="$REPO_DIR/calibration/$own.$(date +%Y%m%d-%H%M%S).lua"
+            say "Save your $own.lua -> $keep"
+            run mkdir -p "$REPO_DIR/calibration"
+            run cp "$MOD_DST/$own.lua" "$keep"
+        fi
+    done
     if [[ "$owner" == "full" ]]; then
         run rm -f "$GAME_DIR/dwmapi.dll"
         run rm -rf "$UE4SS_DIR"

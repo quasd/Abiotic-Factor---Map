@@ -11,7 +11,8 @@ Config.Keys = {
     Nameplates  = "F7",       -- show / hide other players' names above their heads
     Calibrate   = "F8",       -- while open: toggle calibration mode
     Record      = "RETURN",   -- calibration: record "I am standing here" point
-    ClearPoints = "DEL",      -- calibration: delete this map's recorded points
+    ClearPoints = "DEL",      -- calibration: delete this map's points; facility map: remove the nearest waypoint (Ctrl: all)
+    Waypoint    = "P",        -- facility map: add a waypoint at the view centre (you, unless panned)
     Debug       = "F9",       -- with Ctrl: write diagnostics to UE4SS.log
 }
 

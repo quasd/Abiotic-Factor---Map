@@ -4,3 +4,4 @@ calibration/*.tmp
 __pycache__/
 mod/AbioticMap/visited.lua
 dist/
+mod/AbioticMap/waypoints.lua

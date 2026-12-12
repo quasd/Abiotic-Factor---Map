@@ -70,6 +70,16 @@ local function ButtonLabel(b)
     end
     return b.kind == "cart" and "Cart recall" or "Vehicle recall"
 end
+-- Personal waypoints (P on the facility map), saved in <mod>/waypoints.lua.
+local WaypointsPath = ModDir .. "/waypoints.lua"
+local Waypoints = {}
+for _, wp in ipairs(LoadTableFile(WaypointsPath)) do
+    if type(wp) == "table" and tonumber(wp.u) and tonumber(wp.v) then
+        Waypoints[#Waypoints + 1] = { u = tonumber(wp.u), v = tonumber(wp.v), z = tonumber(wp.z) }
+    end
+end
+local MAX_WAYPOINTS = 50
+local WAYPOINT_COLOR = { R = 1, G = 0.35, B = 0.85, A = 1 }
 local function ButtonKindOn(kind)
     if kind == "keypad" then return Config.WorldMapKeypads ~= false end
     return Config.WorldMapButtons ~= false
@@ -1310,6 +1320,19 @@ local function BuildWorld(ui)
         w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b,
             layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
     end
+    -- Waypoints get their widgets on first use (RefreshWorld). A small cross
+    -- marks the view centre while panned: that is where P drops a waypoint.
+    w.waypoints = {}
+    w.cross = {}
+    for i, sz in ipairs({ { 14, 2 }, { 2, 14 } }) do
+        local img = NewWidget("/Script/UMG.Image", tree)
+        local slot = Place(w.clip, img, 1003)
+        img:SetColorAndOpacity(WAYPOINT_COLOR)
+        slot:SetSize({ X = sz[1], Y = sz[2] })
+        slot:SetPosition({ X = 0, Y = 0 })
+        Show(img, false)
+        w.cross[i] = img
+    end
     ui.world = w
     local L = State.layout
     if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
@@ -1428,6 +1451,51 @@ local function RefreshWorld(ui, pawn)
         Show(bt.tb, label)
     end
 
+    -- Waypoints: a numbered diamond with its distance. Off-screen ones sit
+    -- dimmed at the edge, in their direction.
+    local ws = Clamp(L.mapW * 0.009, 8, 12)
+    for i, wp in ipairs(Waypoints) do
+        local ww = w.waypoints[i]
+        if not ww then
+            ww = {}
+            ww.img = NewWidget("/Script/UMG.Image", ui.tree)
+            ww.slot = Place(w.clip, ww.img, 503)
+            ww.img:SetColorAndOpacity(WAYPOINT_COLOR)
+            ww.img:SetRenderTransformAngle(45)
+            ww.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
+            ww.tslot = Place(w.clip, ww.tb, 1002, 0, 0.5)
+            ww.tslot:SetAutoSize(true)
+            w.waypoints[i] = ww
+        end
+        local x, y = (wp.u - cu) * k, (wp.v - cv) * k
+        local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
+        x, y = Clamp(x, -halfW + ws, halfW - ws), Clamp(y, -halfH + ws, halfH - ws)
+        ww.slot:SetSize({ X = ws, Y = ws })
+        ww.slot:SetPosition({ X = x, Y = y })
+        local text = string.format("%d  %.0f m", i, math.sqrt((wp.u - pu) ^ 2 + (wp.v - pv) ^ 2) / 100)
+        if ww.text ~= text then SetText(ww.tb, text); ww.text = text end
+        if ww.size ~= bsize then StyleText(ww.tb, bsize, true, WAYPOINT_COLOR); ww.size = bsize end
+        local left = x > halfW - 90   -- near the right edge: label on the left
+        if ww.left ~= left then
+            ww.tslot:SetAlignment({ X = left and 1 or 0, Y = 0.5 })
+            ww.left = left
+        end
+        ww.tslot:SetPosition({ X = left and x - ws or x + ws, Y = y })
+        local op = inside and 1.0 or 0.5
+        if ww.op ~= op then
+            ww.img:SetRenderOpacity(op); ww.tb:SetRenderOpacity(op); ww.op = op
+        end
+        Show(ww.img, true)
+        Show(ww.tb, true)
+    end
+    for i = #Waypoints + 1, #w.waypoints do
+        Show(w.waypoints[i].img, false)
+        Show(w.waypoints[i].tb, false)
+    end
+    local panned = State.panU ~= 0 or State.panV ~= 0
+    Show(w.cross[1], panned)
+    Show(w.cross[2], panned)
+
     -- Sector names at their centre (found sectors only).
     for _, lb in ipairs(w.labels) do
         local x, y = (lb.u - cu) * k, (lb.v - cv) * k
@@ -1481,9 +1549,9 @@ local function RefreshWorld(ui, pawn)
     if shownPlayers > 0 then
         state = state .. string.format("  \u{2022}  %d other player%s", shownPlayers, shownPlayers == 1 and "" or "s")
     end
-    SetStatus(ui, state .. "\n" .. string.format("%s/%s zoom   arrows pan   %s centre   %s sector map   %s close",
-        K(Config.Keys.PrevMap), K(Config.Keys.NextMap), K(Config.Keys.FollowMe), K(Config.Keys.Overview),
-        K(Config.Keys.Toggle)))
+    SetStatus(ui, state .. "\n" .. string.format("%s/%s zoom  arrows pan  %s centre  %s waypoint  %s sector map  %s close",
+        K(Config.Keys.PrevMap), K(Config.Keys.NextMap), K(Config.Keys.FollowMe), K(Config.Keys.Waypoint or "P"),
+        K(Config.Keys.Overview), K(Config.Keys.Toggle)))
 end
 
 local function WorldViewActive()
@@ -2035,6 +2103,77 @@ local function FollowMe()
     QueueRefresh()
 end
 
+local function SaveWaypoints()
+    local f, err = io.open(WaypointsPath, "w")
+    if not f then
+        Log("cannot write %s: %s", WaypointsPath, tostring(err))
+        return
+    end
+    f:write("-- Your waypoints on the facility map (map frame: u = -Y, v = X). Delete to clear.\nreturn {\n")
+    for _, wp in ipairs(Waypoints) do
+        f:write(string.format("    { u = %.0f, v = %.0f%s },\n", wp.u, wp.v,
+            wp.z and string.format(", z = %.0f", wp.z) or ""))
+    end
+    f:write("}\n")
+    f:close()
+end
+
+-- The facility map's view centre in the map frame: the player, plus the pan.
+local function ViewCentre(pawn)
+    local loc = pawn:K2_GetActorLocation()
+    local pu, pv = WV.ToMap(loc.X, loc.Y)
+    return pu + State.panU, pv + State.panV, loc
+end
+
+local function WaypointKeysActive()
+    return State.visible and not State.calibrating and WorldViewActive()
+end
+
+local function AddWaypoint()
+    if not WaypointKeysActive() then return end
+    ExecuteInGameThread(function()
+        local pawn = GetPawn()
+        if not pawn then return end
+        if #Waypoints >= MAX_WAYPOINTS then
+            Log("waypoints: %d is the limit; remove one first", MAX_WAYPOINTS)
+            return
+        end
+        local u, v, loc = ViewCentre(pawn)
+        local here = State.panU == 0 and State.panV == 0
+        Waypoints[#Waypoints + 1] = { u = u, v = v, z = here and loc.Z or nil }
+        SaveWaypoints()
+        Log("waypoint %d added", #Waypoints)
+        QueueRefresh()
+    end)
+end
+
+-- Remove the waypoint nearest the view centre, or all of them.
+local function RemoveWaypoint(all)
+    if not WaypointKeysActive() or #Waypoints == 0 then return end
+    if all then
+        for i = #Waypoints, 1, -1 do Waypoints[i] = nil end
+        SaveWaypoints()
+        Log("waypoints cleared")
+        QueueRefresh()
+        return
+    end
+    ExecuteInGameThread(function()
+        local pawn = GetPawn()
+        if not pawn then return end
+        local u, v = ViewCentre(pawn)
+        local best, bestD
+        for i, wp in ipairs(Waypoints) do
+            local d = (wp.u - u) ^ 2 + (wp.v - v) ^ 2
+            if not bestD or d < bestD then best, bestD = i, d end
+        end
+        if not best then return end
+        table.remove(Waypoints, best)
+        SaveWaypoints()
+        Log("waypoint %d removed", best)
+        QueueRefresh()
+    end)
+end
+
 local function ToggleOverview()
     if not State.visible then return end
     if WorldOn() then
@@ -2188,7 +2327,12 @@ Bind(Config.Keys.Overview, nil, ToggleOverview)
 Bind(Config.Keys.Calibrate, nil, ToggleCalibration)
 if Config.Keys.Nameplates then Bind(Config.Keys.Nameplates, nil, ToggleNameplates) end
 Bind(Config.Keys.Record, nil, RecordPoint)
-Bind(Config.Keys.ClearPoints, nil, ClearPoints)
+-- Del: calibration points while calibrating, else the nearest waypoint; Ctrl+Del: all waypoints.
+Bind(Config.Keys.ClearPoints, nil, function()
+    if State.calibrating then ClearPoints() else RemoveWaypoint(false) end
+end)
+Bind(Config.Keys.ClearPoints, { ModifierKey.CONTROL }, function() RemoveWaypoint(true) end)
+Bind(Config.Keys.Waypoint or "P", nil, AddWaypoint)
 Bind(Config.Keys.Debug, { ModifierKey.CONTROL }, DumpDiagnostics)
 
 local Steps = { { nil, 8 }, { { ModifierKey.SHIFT }, 1 }, { { ModifierKey.CONTROL }, 40 } }

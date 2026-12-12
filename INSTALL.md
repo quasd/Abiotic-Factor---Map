@@ -68,6 +68,8 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 | `M` | show / hide the map |
 | `Page Up` / `Page Down` or mouse wheel | zoom |
 | arrow keys | pan (`Home` centres on you again) |
+| `P` | add a waypoint where you stand (or at the view centre after panning) |
+| `Del` / `Ctrl+Del` | remove the nearest waypoint / all waypoints |
 | `O` | switch to the game's paper map of your sector, and back |
 | `F7` | other players' nameplates on / off |
 
@@ -77,12 +79,13 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 
 ## Updating
 
-Replace the `ue4ss/Mods/AbioticMap` folder with the new one. To keep your progress, keep these two files from the old folder, if they are there:
+Replace the `ue4ss/Mods/AbioticMap` folder with the new one. To keep your progress, keep these files from the old folder, if they are there:
 
 - `visited.lua`: the areas you explored;
+- `waypoints.lua`: your waypoints;
 - `calibration_user.lua`: your own map calibration.
 
-On Linux with the script: `./install.sh --mod-only`, which keeps both files.
+On Linux with the script: `./install.sh --mod-only`, which keeps them all.
 
 ## Uninstall
 

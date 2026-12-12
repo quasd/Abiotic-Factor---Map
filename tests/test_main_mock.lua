@@ -808,6 +808,55 @@ do
     package.loaded["config"].WorldMapKeypads = false; frame()
     assert(not visible(kpBtn) and not visible(kpTxt) and visible(vehBtn), "WorldMapKeypads = false hides only keypads")
     package.loaded["config"].WorldMapKeypads = true; frame()
+
+    -- The footer key hints fit the narrowest (portrait) screen
+    World.viewport = { X = 1080, Y = 1920, scale = 1 }
+    frames(15)
+    local st
+    for i = #created, 1, -1 do
+        local t = lastText(created[i])
+        if t and t:find("waypoint") then st = created[i]; break end
+    end
+    assert(st, "facility footer with key hints")
+    local f = lastCall(st.__name, "SetFont").args[1]
+    local _, _, _, _, ssz = rect(st)
+    for line in (lastText(st) .. "\n"):gmatch("(.-)\n") do
+        assert(utf8.len(line) * f.Size * 4 / 3 * 0.55 <= ssz.X, "facility footer line too wide: " .. line)
+    end
+    World.viewport = { X = 1920, Y = 1080, scale = 1 }
+    frames(15)
+
+    -- Waypoints: P drops one at the view centre, Del removes the nearest, Ctrl+Del all
+    local cross = created[ci + 21]
+    assert(not visible(cross), "no centre cross while centred")
+    local function waypointLabel(n)
+        for i = #created, 1, -1 do
+            local t = lastText(created[i])
+            if t and t:match("^" .. n .. "  ") then return created[i], t end
+        end
+    end
+    press("KEY_P"); frame()
+    local wp1, t1 = waypointLabel(1)
+    assert(wp1 and visible(wp1) and t1 == "1  0 m", "waypoint at the player: " .. tostring(t1))
+    press("KEY_RIGHT_ARROW"); frame()
+    assert(visible(cross), "centre cross while panned")
+    press("KEY_P"); frame()
+    local wp2, t2 = waypointLabel(2)
+    assert(wp2 and visible(wp2) and t2 == "2  6 m", "waypoint at the panned centre: " .. tostring(t2))
+    local wf = assert(io.open(tmp .. "/AbioticMap/waypoints.lua"))
+    local wtxt = wf:read("a"); wf:close()
+    assert(select(2, wtxt:gsub("{ u = ", "")) == 2 and wtxt:find("u = 630, v = 0 }", 1, true)
+        and wtxt:find("u = 0, v = 0, z = 100 }", 1, true), "waypoints saved: " .. wtxt)
+    press("KEY_DEL"); frame()   -- the panned centre is nearest waypoint 2
+    assert(lastText(wp1) == "1  0 m" and not visible(wp2), "nearest waypoint removed")
+    press("KEY_HOME"); frame()
+    assert(not visible(cross), "cross gone after recentring")
+    press("KEY_P"); frame()
+    press("KEY_DEL+MOD_CONTROL"); frame()
+    assert(not visible(wp1) and not visible(wp2), "Ctrl+Del clears all waypoints")
+    wf = assert(io.open(tmp .. "/AbioticMap/waypoints.lua"))
+    wtxt = wf:read("a"); wf:close()
+    assert(not wtxt:find("{ u = ", 1, true), "cleared waypoints saved")
     local Cb = package.loaded["config"]
     Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: recall names hidden
     assert(visible(vehBtn) and not visible(vehTxt), "recall label hidden when zoomed out")

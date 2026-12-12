@@ -75,7 +75,7 @@ It also needs `git` and `zip`: `sudo pacman -S --needed git zip` (Arch), `sudo a
 ./install.sh --uninstall
 ```
 
-Your `calibration_user.lua`, if any, is saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
+Your `calibration_user.lua`, `waypoints.lua` and `visited.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
 
 ## Keys
 
@@ -85,6 +85,9 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | `Page Up` / `Page Down`, mouse wheel | facility map | zoom in / out |
 | arrows (Shift = small, Ctrl = large steps) | facility map | pan |
 | `Home` | facility map | centre on yourself again |
+| `P` | facility map | add a waypoint at the view centre (where you are, unless you panned) |
+| `Del` | facility map | remove the waypoint nearest the view centre |
+| `Ctrl+Del` | facility map | remove all waypoints |
 | `O` | map open | facility map ↔ paper map of your sector |
 | `Page Down` / `Page Up`, mouse wheel | paper map | browse the maps you have found |
 | `Home` | paper map | go back to the map of the sector you are in |
@@ -114,6 +117,11 @@ The facility map is one seamless plan of the facility, built offline from the le
   - green: the 10 vehicle recall stations and the cart recall button. Their names show when you zoom in (`Config.WorldMapButtonLabelSpan`).
   - orange: keypads (84, one marker per door). The name gives the clearance class and the item that opens it without the code: "Class 3 (Hacker T3)". Class 1 opens with the plain Keypad Hacker; Class 6 needs the Gatekey. The names show when you zoom in. `Config.WorldMapKeypads = false` hides keypads.
   - `Config.WorldMapButtons = false` hides the other buttons. Tram call buttons are not marked; they are at the tram stations.
+- **Waypoints:** press `P` to mark a spot. It goes where you stand. To place it elsewhere, pan with the arrows first; a small pink cross shows the view centre while you are panned.
+  - Each waypoint is a pink diamond with its number and its distance from you, such as "2  140 m". Waypoints outside the view stay at the map edge in their direction, dimmed.
+  - `Del` removes the waypoint nearest the view centre; `Ctrl+Del` removes all of them.
+  - They are saved in `Mods/AbioticMap/waypoints.lua` and shared by all your saves. They are not shared with other players.
+  - Up to 50 waypoints. The keys are `Config.Keys.Waypoint` and `Config.Keys.ClearPoints`.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
 - `Config.WorldMap = false` turns the facility map off. `Config.DefaultView = "sector"` opens the paper map first.
 
