@@ -93,6 +93,31 @@ for key, b in pairs(LoadTableFile(Bed.path)) do
         Bed.spots[key] = { x = tonumber(b.x), y = tonumber(b.y), z = tonumber(b.z) or 0 }
     end
 end
+-- The bag you drop when you die, per world, until you pick it up. Kept in
+-- <mod>/deathbags.lua: spots = bags not yet picked up, last = the last death
+-- spot already noted (so a bag you picked up is not added again).
+local Bag = {
+    path = ModDir .. "/deathbags.lua",
+    worlds = {},            -- world key -> { spots = { {x, y, z, t} }, last = {x, y, z} }
+    color = { R = 1, G = 0.35, B = 0.3, A = 1 },
+    class = "Abiotic_PlayerCorpse_C",
+    key = nil, n = 0,
+}
+for key, t in pairs(LoadTableFile(Bag.path)) do
+    if type(key) == "string" and type(t) == "table" then
+        local wt = { spots = {} }
+        for _, b in ipairs(type(t.spots) == "table" and t.spots or {}) do
+            if type(b) == "table" and tonumber(b.x) and tonumber(b.y) then
+                wt.spots[#wt.spots + 1] = { x = tonumber(b.x), y = tonumber(b.y), z = tonumber(b.z) or 0, t = 0 }
+            end
+        end
+        local l = t.last
+        if type(l) == "table" and tonumber(l.x) and tonumber(l.y) then
+            wt.last = { x = tonumber(l.x), y = tonumber(l.y), z = tonumber(l.z) or 0 }
+        end
+        Bag.worlds[key] = wt
+    end
+end
 -- Keypads already opened, per world (see Keypads.Scan).
 local Keypads = { path = ModDir .. "/keypads.lua", worlds = {}, set = nil, logged = false }
 for wk, t in pairs(LoadTableFile(Keypads.path)) do
@@ -551,6 +576,141 @@ function Bed.Update(pawn, scan)
             Log("bed: not found at its spot any more, forgotten (%s)", key)
         end
     end
+end
+
+-- Death bag -----------------------------------------------------------------
+function Bag.Save()
+    local f, err = io.open(Bag.path, "w")
+    if not f then
+        Log("cannot write %s: %s", Bag.path, tostring(err))
+        return
+    end
+    f:write("-- Bags you dropped when you died, per world (world location, cm), until picked up.\n"
+        .. "-- last = the last death spot already noted. Delete to forget.\nreturn {\n")
+    local keys = {}
+    for key in pairs(Bag.worlds) do keys[#keys + 1] = key end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local wt = Bag.worlds[key]
+        f:write(string.format("    [%q] = {\n        spots = {\n", key))
+        for _, b in ipairs(wt.spots) do
+            f:write(string.format("            { x = %.0f, y = %.0f, z = %.0f },\n", b.x, b.y, b.z))
+        end
+        f:write("        },\n")
+        if wt.last then
+            f:write(string.format("        last = { x = %.0f, y = %.0f, z = %.0f },\n", wt.last.x, wt.last.y, wt.last.z))
+        end
+        f:write("    },\n")
+    end
+    f:write("}\n")
+    f:close()
+end
+
+-- The bags of the current world (Bag.key is set by Bag.Update).
+function Bag.Spots()
+    local wt = Bag.key and Bag.worlds[Bag.key]
+    return wt and wt.spots or {}
+end
+
+-- Where the game says you last died, or nil (never died, or not readable here).
+function Bag.DeathLocation(pawn)
+    local x, y, z
+    pcall(function()
+        local l = pawn.CurrentDeathLocation
+        x, y, z = l.X, l.Y, l.Z
+    end)
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return nil end
+    if x ~= x or y ~= y or math.abs(x) + math.abs(y) + math.abs(z) < 1 then return nil end
+    return { x = x, y = y, z = z }
+end
+
+local function BagNear(spots, l, r)
+    for i, b in ipairs(spots) do
+        if (b.x - l.x) ^ 2 + (b.y - l.y) ^ 2 < r ^ 2 and math.abs(b.z - l.z) < 400 then return i end
+    end
+    return nil
+end
+
+-- Dropped bags that are loaded: { x, y, z, looted, mine }.
+function Bag.Corpses(pawn)
+    local me, out = PlayerName(pawn), {}
+    for _, c in ipairs(FindAllOf(Bag.class) or {}) do
+        if Valid(c) and not c:GetFullName():find("Default__", 1, true) then
+            local l, looted, name
+            pcall(function() l = c:K2_GetActorLocation() end)
+            pcall(function() looted = c.Looted end)
+            pcall(function() name = ToStr(c.PlayerName) end)
+            if l then
+                out[#out + 1] = { x = l.X, y = l.Y, z = l.Z, looted = looted == true,
+                    mine = name ~= nil and name == me and me ~= "Player" }
+            end
+        end
+    end
+    return out
+end
+
+-- Note a new death spot (CurrentDeathLocation). Bags of yours that are loaded
+-- are added too (in case that spot cannot be read). A bag is forgotten when
+-- you are near its spot and no bag that is not yet emptied lies there.
+function Bag.Update(pawn, scan)
+    if Config.WorldMapDeathBag == false then return end
+    local pc = GetLocalPC()
+    if not pc then return end
+    local key = Bed.WorldKey(pc)
+    Bag.key = key
+    Bag.n = Bag.n + 1
+    local now = os.time()
+    local wt = Bag.worlds[key]
+    local changed = false
+    local death = Bag.DeathLocation(pawn)
+    if not wt then
+        -- First visit of this world with the mod: an old death spot may be a bag
+        -- picked up long ago, so only a bag actually seen there is added.
+        wt = { spots = {}, last = death }
+        Bag.worlds[key] = wt
+        changed, scan = true, true
+    elseif death and (not wt.last or (wt.last.x - death.x) ^ 2 + (wt.last.y - death.y) ^ 2
+            + (wt.last.z - death.z) ^ 2 > 100 ^ 2) then
+        wt.last = death
+        changed = true
+        if not BagNear(wt.spots, death, 300) then
+            wt.spots[#wt.spots + 1] = { x = death.x, y = death.y, z = death.z, t = now }
+            Log("death bag: at %.0f, %.0f, %.0f (%s)", death.x, death.y, death.z, key)
+        end
+    end
+    -- Near one of the spots (its area is loaded)? Then look at the bags there.
+    local p
+    pcall(function() local l = pawn:K2_GetActorLocation(); p = { x = l.X, y = l.Y, z = l.Z } end)
+    local near = p and BagNear(wt.spots, p, 1500)
+    if near or scan or Bag.n % 5 == 1 then
+        local corpses = Bag.Corpses(pawn)
+        for _, c in ipairs(corpses) do
+            if c.mine and not c.looted and not BagNear(wt.spots, c, 300) then
+                wt.spots[#wt.spots + 1] = { x = c.x, y = c.y, z = c.z, t = now }
+                changed = true
+                Log("death bag: yours found at %.0f, %.0f, %.0f (%s)", c.x, c.y, c.z, key)
+            end
+        end
+        if p then
+            for i = #wt.spots, 1, -1 do
+                local b = wt.spots[i]
+                -- Not just after dying: the bag may not be there yet.
+                if now - (b.t or 0) > 15 and (b.x - p.x) ^ 2 + (b.y - p.y) ^ 2 < 1500 ^ 2
+                        and math.abs(b.z - p.z) < 400 then
+                    local full = false
+                    for _, c in ipairs(corpses) do
+                        if not c.looted and BagNear({ b }, c, 500) then full = true break end
+                    end
+                    if not full then
+                        table.remove(wt.spots, i)
+                        changed = true
+                        Log("death bag: picked up or gone at %.0f, %.0f, %.0f (%s)", b.x, b.y, b.z, key)
+                    end
+                end
+            end
+        end
+    end
+    if changed then Bag.Save() end
 end
 
 -- Pager rule: "both" = we and they need a pager, "self" = only we, "off" = always.
@@ -1126,6 +1286,7 @@ local function ResetWorldState()
     if Valid(Beacons.widget) then pcall(function() Beacons.widget:RemoveFromParent() end) end
     Beacons.widget, Beacons.ui, Beacons.hidden = nil, nil, false
     Beacons.tags, Beacons.pawnAddr = {}, nil
+    Bag.key = nil
 end
 
 
@@ -1289,6 +1450,9 @@ function Legend.Rows()
           text = Config.RequirePager ~= "off" and "Other players (needs a pager locator)" or "Other players" },
         { shape = "icon", color = Bed.color, text = "Your bed",
           on = function() return Config.WorldMapBed ~= false end },
+        { shape = "icon", icon = Config.DeathBagIcon or "/Game/Textures/GUI/icon_sadskull.icon_sadskull",
+          color = Bag.color, text = "Your dropped bag (until picked up)",
+          on = function() return Config.WorldMapDeathBag ~= false end },
         { shape = "diamond", color = WAYPOINT_COLOR,
           text = string.format("Waypoint (%s add, %s remove)", K(Config.Keys.Waypoint), K(Config.Keys.RemoveWaypoint)) },
         { shape = "bar", color = TRAM_COLOR, text = "Tram track",
@@ -1315,7 +1479,7 @@ function Legend.Build(ui, clip)
     for _, r in ipairs(Legend.Rows()) do
         local img = NewWidget("/Script/UMG.Image", tree)
         if r.shape == "icon" then
-            local tex = FindOrLoad(Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed")
+            local tex = FindOrLoad(r.icon or Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed")
             if tex then img:SetBrushFromTexture(tex, false) end
         end
         if r.shape == "diamond" then img:SetRenderTransformAngle(45) end
@@ -1523,6 +1687,7 @@ local function BuildWorld(ui)
         Show(tb, false)
         w.bed = { img = img, slot = slot, tb = tb, tslot = tslot }
     end
+    w.bags = {}   -- death bags: widgets on first use (RefreshWorld)
     -- Waypoints get their widgets on first use (RefreshWorld). A small cross
     -- marks the view centre while panned: that is where P drops a waypoint.
     w.waypoints = {}
@@ -1812,6 +1977,51 @@ local function RefreshWorld(ui, pawn)
     end
     Show(wb.img, bed and true or false)
     Show(wb.tb, bed and true or false)
+    -- Death bags: like the bed, until picked up.
+    if State.tick % 30 == 16 then pcall(Bag.Update, pawn, State.tick == 16) end
+    local bags = Config.WorldMapDeathBag ~= false and Bag.Spots() or {}
+    for i, bag in ipairs(bags) do
+        local wg = w.bags[i]
+        if not wg then
+            wg = {}
+            wg.img = NewWidget("/Script/UMG.Image", ui.tree)
+            local tex = FindOrLoad(Config.DeathBagIcon or "/Game/Textures/GUI/icon_sadskull.icon_sadskull")
+            if tex then wg.img:SetBrushFromTexture(tex, false) end
+            wg.img:SetColorAndOpacity(Bag.color)
+            wg.slot = Place(w.clip, wg.img, 505)
+            wg.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
+            wg.tslot = Place(w.clip, wg.tb, 1002, 0, 0.5)
+            wg.tslot:SetAutoSize(true)
+            w.bags[i] = wg
+        end
+        local gu, gv = WV.ToMap(bag.x, bag.y)
+        local gsz = Clamp(L.mapW * 0.016, 14, 22)
+        local x, y = (gu - cu) * k, (gv - cv) * k
+        local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
+        x, y = Clamp(x, -halfW + gsz / 2, halfW - gsz / 2), Clamp(y, -halfH + gsz / 2, halfH - gsz / 2)
+        wg.slot:SetSize({ X = gsz, Y = gsz })
+        wg.slot:SetPosition({ X = x, Y = y })
+        local text = located and string.format("Bag  %.0f m", math.sqrt((gu - pu) ^ 2 + (gv - pv) ^ 2) / 100)
+            or "Bag"
+        if wg.text ~= text then SetText(wg.tb, text); wg.text = text end
+        if wg.size ~= bsize then StyleText(wg.tb, bsize, true, Bag.color); wg.size = bsize end
+        local left = x > halfW - 90
+        if wg.left ~= left then
+            Align(wg.tslot, wg.tb, left and 1 or 0, 0.5)
+            wg.left = left
+        end
+        wg.tslot:SetPosition({ X = left and x - gsz / 2 - 2 or x + gsz / 2 + 2, Y = y })
+        local op = inside and 1.0 or 0.5
+        if wg.op ~= op then
+            wg.img:SetRenderOpacity(op); wg.tb:SetRenderOpacity(op); wg.op = op
+        end
+        Show(wg.img, true)
+        Show(wg.tb, true)
+    end
+    for i = #bags + 1, #w.bags do
+        Show(w.bags[i].img, false)
+        Show(w.bags[i].tb, false)
+    end
 
     local panned = State.panU ~= 0 or State.panV ~= 0 or not located   -- the cross: where P drops a waypoint
     Show(w.cross[1], panned)
@@ -2453,7 +2663,7 @@ local function QueueRefresh()
 end
 
 -- While the map is closed: note the level the player is in every 2 s, so the
--- facility map can reveal visited areas, and where the bed is.
+-- facility map can reveal visited areas, where the bed is, and dropped bags.
 local function QueueExplore()
     ExecuteInGameThread(function()
         local pawn
@@ -2470,6 +2680,11 @@ local function QueueExplore()
                 Bed.errLogged = true
                 Log("bed: %s", tostring(err))
             end
+            ok, err = pcall(Bag.Update, pawn)
+            if not ok and not Bag.errLogged then
+                Bag.errLogged = true
+                Log("death bag: %s", tostring(err))
+            end
         end
     end)
 end
@@ -2485,7 +2700,8 @@ local function StartLoop()
         else
             if Plates.on or (Beacons.On() and #Waypoints > 0) then QueuePlates() end
             if n % every == 0 and WorldOn()
-                and ((Config.WorldMapReveal or "visited") == "visited" or Config.WorldMapBed ~= false) then
+                and ((Config.WorldMapReveal or "visited") == "visited" or Config.WorldMapBed ~= false
+                    or Config.WorldMapDeathBag ~= false) then
                 QueueExplore()
             end
         end
@@ -2654,7 +2870,8 @@ end
 
 -- Remove the waypoint nearest the view centre, or all of them.
 local function RemoveWaypoint(all)
-    if not WaypointKeysActive() or #Waypoints == 0 then return end
+    if not WaypointKeysActive() then return end
+    if #Waypoints == 0 and (all or #Bag.Spots() == 0) then return end
     if all then
         for i = #Waypoints, 1, -1 do Waypoints[i] = nil end
         SaveWaypoints()
@@ -2670,6 +2887,22 @@ local function RemoveWaypoint(all)
         for i, wp in ipairs(Waypoints) do
             local d = (wp.u - u) ^ 2 + (wp.v - v) ^ 2
             if not bestD or d < bestD then best, bestD = i, d end
+        end
+        -- A death bag marker nearer the view centre goes instead (one that is stale).
+        local bags, bag, bagD = Bag.Spots(), nil, nil
+        if Config.WorldMapDeathBag ~= false then
+            for i, b in ipairs(bags) do
+                local bu, bv = WV.ToMap(b.x, b.y)
+                local d = (bu - u) ^ 2 + (bv - v) ^ 2
+                if not bagD or d < bagD then bag, bagD = i, d end
+            end
+        end
+        if bag and (not bestD or bagD < bestD) then
+            table.remove(bags, bag)
+            Bag.Save()
+            Log("death bag marker %d removed", bag)
+            QueueRefresh()
+            return
         end
         if not best then return end
         table.remove(Waypoints, best)
@@ -2710,6 +2943,14 @@ local function DumpDiagnostics()
         for _ in pairs(Keypads.set or {}) do nOpen = nOpen + 1 end
         Log("Keypads: scan ok=%s, %d marked doors opened in this world (%s)", tostring(ok), nOpen,
             tostring(Bed.WorldKey(pc)))
+        pcall(function()
+            local d = Bag.DeathLocation(pawn)
+            Log("Death bag: CurrentDeathLocation %s, %d marked here",
+                d and string.format("%.0f, %.0f, %.0f", d.x, d.y, d.z) or "none/unreadable", #Bag.Spots())
+            for _, c in ipairs(Bag.Corpses(pawn)) do
+                Log("  bag at %.0f, %.0f, %.0f looted=%s yours=%s", c.x, c.y, c.z, tostring(c.looted), tostring(c.mine))
+            end
+        end)
         local comp = GetProgressionComponent(pawn)
         Log("ProgressionComponent: %s", comp and comp:GetFullName() or "NOT FOUND")
         local owned, ok = ReadOwnedMaps(pawn)

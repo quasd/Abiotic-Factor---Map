@@ -8,7 +8,7 @@
 #   dist/AbioticMap-V-full.zip     the same plus Win64/: UE4SS v3.0.1-553-gc68f4f7, already
 #                                  set up for this game (HookLoadMap = 0, mods.txt), with the
 #                                  mod inside. Players copy Win64/ over the game's Win64 folder.
-# Only files tracked by git go in (no visited.lua, waypoints.lua, bed.lua or keypads.lua).
+# Only files tracked by git go in (no visited.lua, waypoints.lua, bed.lua, keypads.lua or deathbags.lua).
 # The full zip is built by running install.sh against an empty staging folder,
 # so it matches what install.sh does on Linux.
 set -euo pipefail

@@ -81,6 +81,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 - **You need an Employee Locator** (trinket or watch) to see where you are on the map. Without one the map still shows the areas you know, but not you.
 - **What the map shows:** areas you have walked through, and every sector whose paper map you have picked up.
 - **Your bed** shows with a bed icon and its distance. The mod remembers where it last saw it, so it shows from anywhere.
+- **Your dropped bag:** when you die, the bag you leave behind shows as a red skull with its distance until you pick it up. If a marker stays after the bag is gone, centre the map on it and press `Del`.
 - **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey). Zoomed out, it shows just the item, such as "Hacker T3". Keypads you have already opened turn grey.
 - **You don't need to remember the keys:** while the map is open, its top-right corner lists them all.
 - **Legend:** the box in the map's bottom-left corner says what each colour means. `L` hides or shows it.
@@ -93,7 +94,8 @@ Replace the `ue4ss/Mods/AbioticMap` folder with the new one. To keep your progre
 - `visited.lua`: the areas you explored;
 - `waypoints.lua`: your waypoints;
 - `keypads.lua`: keypads you have opened;
-- `bed.lua`: where your bed is.
+- `bed.lua`: where your bed is;
+- `deathbags.lua`: bags you dropped and haven't picked up yet.
 
 On Linux with the script: `./install.sh --mod-only`, which keeps them all.
 

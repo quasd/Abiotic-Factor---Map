@@ -237,6 +237,7 @@ FindAllOf = function(cls)
     scans[cls] = (scans[cls] or 0) + 1
     if cls == "PlayerController" then return { currentPC or pc } end
     if cls == "Deployed_Furniture_Bed_ParentBP_C" then return World.beds end
+    if cls == "Abiotic_PlayerCorpse_C" then return World.corpses end
     if cls == "Button_Keypad_C" then return World.keypads end
     if cls == "Abiotic_PlayerCharacter_C" then
         local all = { pawn }
@@ -830,9 +831,9 @@ do
     assert(visible(lgBg), "L shows it again")
 
     -- Key help: every map key listed in the top-right corner while the map is open
-    local khBg = created[ci + 48]
+    local khBg = created[ci + 50]
     local function keyRow(keys)
-        for j = ci + 49, ci + 49 + 2 * 12, 2 do
+        for j = ci + 51, ci + 51 + 2 * 12, 2 do
             if lastText(created[j]) == keys then return created[j], created[j + 1] end
         end
     end
@@ -1017,6 +1018,91 @@ do
     assert(not visible(bedImg) and not visible(bedTxt), "removed bed forgotten")
     assert(not bedFile():find("server", 1, true), "forgotten bed saved: " .. bedFile())
     World.beds = nil
+
+    -- Death bag: CurrentDeathLocation marks it until it is picked up (deathbags.lua)
+    do
+        local function bagFile()
+            local f = io.open(tmp .. "/AbioticMap/deathbags.lua")
+            if not f then return "" end
+            local t = f:read("a"); f:close(); return t
+        end
+        local bagBase = #created   -- bag widgets are made on first use, after this
+        local function bagLabels()
+            local out = {}
+            for i = bagBase + 1, #created do
+                local t = lastText(created[i])
+                if t and t:match("^Bag") and visible(created[i]) then out[#out + 1] = t end
+            end
+            return out
+        end
+        local realTime, now = os.time, 1000000
+        os.time = function(...) if select("#", ...) > 0 then return realTime(...) end return now end
+        local function corpse(x, fields)
+            fields = fields or {}
+            fields.K2_GetActorLocation = function() return { X = x, Y = 0, Z = 100 } end
+            return MockObj("Abiotic_PlayerCorpse_C /Game/Maps/Facility.Facility:PersistentLevel.Corpse_" .. x, fields)
+        end
+        assert(#bagLabels() == 0, "no bag before dying")
+        rawset(pawn, "CurrentDeathLocation", { X = 3000, Y = 0, Z = 100 })
+        frames(31)
+        local labels = bagLabels()
+        assert(#labels == 1 and labels[1] == "Bag  30 m", "bag shown at the death spot: " .. table.concat(labels, ","))
+        assert(bagFile():find("{ x = 3000, y = 0, z = 100 }", 1, true) and bagFile():find("last = { x = 3000", 1, true),
+            "bag saved: " .. bagFile())
+        -- next to it, just after dying, before the bag actor is seen: kept
+        World.loc = { X = 3000, Y = 0, Z = 100 }
+        frames(30)
+        assert(#bagLabels() == 1, "bag kept just after dying")
+        -- later, the bag is there and still full: kept
+        now = now + 60
+        World.corpses = { corpse(3100, { Looted = false }) }
+        frames(30)
+        assert(#bagLabels() == 1, "full bag kept")
+        -- emptied: forgotten, and not added again from the same death spot
+        rawset(World.corpses[1], "Looted", true)
+        frames(30)
+        assert(#bagLabels() == 0, "emptied bag forgotten")
+        World.corpses = nil
+        frames(60)
+        assert(#bagLabels() == 0 and bagFile():find("spots = {\n        },", 1, true), "picked-up bag stays forgotten: " .. bagFile())
+        assert(bagFile():find("last = { x = 3000", 1, true), "last death spot kept")
+        -- a new death: a new bag; gone from its spot (no bag actor there) once you go back
+        World.loc = { X = 0, Y = 0, Z = 100 }
+        rawset(pawn, "CurrentDeathLocation", { X = -2000, Y = 0, Z = 100 })
+        frames(30)
+        assert(#bagLabels() == 1 and bagLabels()[1] == "Bag  20 m", "second bag: " .. table.concat(bagLabels(), ","))
+        now = now + 60
+        World.loc = { X = -1900, Y = 0, Z = 100 }
+        frames(30)
+        assert(#bagLabels() == 0, "bag gone from its spot forgotten")
+        -- a bag of yours seen by the scan (death spot unreadable) is added; Del removes a stale marker
+        World.loc = { X = 0, Y = 0, Z = 100 }
+        rawset(pawn, "CurrentDeathLocation", nil)
+        World.corpses = { corpse(20000, { Looted = false, PlayerName = { ToString = function() return "Me" end } }),
+                          corpse(25000, { Looted = false, PlayerName = { ToString = function() return "Alice" end } }) }
+        frames(160)
+        labels = bagLabels()
+        assert(#labels == 1 and labels[1] == "Bag  200 m", "own bag found by name, not others': " .. table.concat(labels, ","))
+        World.corpses = nil
+        press("KEY_DEL+MOD_CONTROL"); frame()
+        assert(#bagLabels() == 1, "Ctrl+Del clears waypoints, not bags")
+        press("KEY_DEL"); frame()   -- no waypoints: the nearest marker is the bag
+        assert(#bagLabels() == 0 and not bagFile():find("{ x = 20000", 1, true), "Del removes the bag marker")
+        -- turned off: not shown
+        local C = package.loaded["config"]
+        rawset(pawn, "CurrentDeathLocation", { X = 4000, Y = 0, Z = 100 })
+        frames(30)
+        assert(#bagLabels() == 1, "third bag")
+        C.WorldMapDeathBag = false
+        frames(30)
+        assert(#bagLabels() == 0, "WorldMapDeathBag = false hides bags")
+        C.WorldMapDeathBag = nil
+        frames(30)
+        press("KEY_DEL"); frame()
+        assert(#bagLabels() == 0, "third bag removed")
+        rawset(pawn, "CurrentDeathLocation", nil)
+        os.time = realTime
+    end
     local Cb = package.loaded["config"]
     Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: short names
     assert(visible(vehBtn) and visible(vehTxt) and lastText(vehTxt) == "Vehicle",

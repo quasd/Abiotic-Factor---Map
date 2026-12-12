@@ -40,6 +40,10 @@ Config.WorldMapKeyHelp = true       -- list every map key in the map's top-right
 -- seen spot is remembered in bed.lua, so it shows from anywhere.
 Config.WorldMapBed = true
 Config.BedIcon = "/Game/Textures/GUI/Icons/icon_bed.icon_bed"
+-- The bag you drop when you die, on the facility map until you pick it up
+-- (remembered in deathbags.lua). Del on the map also removes the nearest one.
+Config.WorldMapDeathBag = true
+Config.DeathBagIcon = "/Game/Textures/GUI/icon_sadskull.icon_sadskull"
 
 -- Overlay layout. The map has a 2:1 aspect and is fitted to the
 -- viewport (in Slate units, so it follows the game's DPI scaling) inside a

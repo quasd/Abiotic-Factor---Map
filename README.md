@@ -6,7 +6,7 @@ Fan-made; not affiliated with or endorsed by Deep Field Games or Playstack. Abio
 
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
-- **Also drawn:** your bed, your waypoints (also shown in the 3D view), tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
+- **Also drawn:** your bed, the bag you dropped when you died (until you pick it up), your waypoints (also shown in the 3D view), tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
 - **Your position** shows only while you carry an Employee Locator (configurable).
 - **Other players** are shown on the map and as nameplates.
 - **Images:** the facility map layers are rendered from the game's level geometry. The markers use the game's own icons. The mod ships no third-party images and does not show the game's paper map pictures.
@@ -30,7 +30,7 @@ Already using UE4SS? Copy `mod/AbioticMap` from the small zip into `Win64\ue4ss\
 
 Played in game on Linux (Steam with Proton). Proton runs the game's Windows build with the Windows UE4SS, so the mod runs the same code on Windows; only the install steps differ, and those have not been tried on Windows yet. If something does not work there, please open an issue with `UE4SS.log` (press `Ctrl+F9` in game first).
 
-Unit-tested but not yet tried in game: mouse-wheel zoom, connecting areas, button and keypad markers, grey opened keypads, the Employee Locator rule, the legend, the key help box, closing with Esc and waypoints in the 3D view.
+Unit-tested but not yet tried in game: mouse-wheel zoom, connecting areas, button and keypad markers, grey opened keypads, the Employee Locator rule, the legend, the key help box, closing with Esc, waypoints in the 3D view and the dropped-bag marker.
 
 ## Linux install script in detail
 
@@ -56,7 +56,7 @@ The installer:
    To use another folder, pass `--game-dir DIR`.
 3. Sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. UE4SS's LoadMap hook crashes Abiotic Factor at the main menu; see [docs/NOTES.md](docs/NOTES.md#crash-at-the-main-menu-ue4ss-loadmap-hook-fixed).
 4. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
-5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. Your `waypoints.lua`, `visited.lua`, `bed.lua` and `keypads.lua` there are never overwritten.
+5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. Your `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads.lua` and `deathbags.lua` there are never overwritten.
 6. Writes `ue4ss/abiotic-map-install-manifest.txt`, which uninstall uses.
 
 The installer refuses to run while the game is running. It also stops if a `dwmapi.dll` or `ue4ss/` exists that it didn't install. With `--force` it installs anyway: it first backs up every file it would overwrite as `*.abiotic-map-backup`, and uninstall restores those files.
@@ -88,7 +88,7 @@ It also needs `git` and `zip`: `sudo pacman -S --needed git zip` (Arch), `sudo a
 ./install.sh --uninstall
 ```
 
-Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua` and `keypads.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
+Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads.lua` and `deathbags.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
 
 ## Keys
 
@@ -101,7 +101,7 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua` and `keyp
 | `Home` | facility map | centre on yourself again |
 | `L` | facility map | show / hide the colour legend |
 | `P` | facility map | add a waypoint at the view centre (where you are, unless you panned) |
-| `Del` | facility map | remove the waypoint nearest the view centre |
+| `Del` | facility map | remove the waypoint (or dropped-bag marker) nearest the view centre |
 | `Ctrl+Del` | facility map | remove all waypoints |
 | `F7` | any time | other players' nameplates on / off |
 | `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
@@ -128,7 +128,7 @@ The facility map is one seamless plan of the facility, built offline from the le
   - `Config.WorldMapButtons = false` hides the other buttons. Tram call buttons are not marked; they are at the tram stations.
 - **Employee Locator:** the map shows where you are only while you carry an Employee Locator (the trinket or the watch, anywhere in your equipment, hotbar or backpack). Without one there is no marker and no distances to waypoints or your bed; the map stays where you last had a locator (or in the middle of the facility) and you can still pan, zoom and add waypoints at the cross. Areas you walk through are still remembered. `Config.MapNeedsLocator = false` always shows your position.
 - **Key help:** while the map is open, a box in its top-right corner lists every map key and what it does, so you don't have to remember them. `Config.WorldMapKeyHelp = false` hides it; the main keys then go in the footer.
-- **Legend:** a box in the map's bottom-left corner says what each colour and symbol means: you, other players, your bed, waypoints, tram track and stations, the three kinds of button, and faded floors. `L` hides or shows it; `Config.WorldMapLegend = false` starts with it hidden. Rows for markers you have turned off are left out.
+- **Legend:** a box in the map's bottom-left corner says what each colour and symbol means: you, other players, your bed, your dropped bag, waypoints, tram track and stations, the three kinds of button, and faded floors. `L` hides or shows it; `Config.WorldMapLegend = false` starts with it hidden. Rows for markers you have turned off are left out.
 - **Waypoints:** press `P` to mark a spot. It goes where you stand. To place it elsewhere, pan with the arrows first; a small pink cross shows the view centre while you are panned.
   - Each waypoint is a pink diamond with its number and its distance from you, such as "2  140 m". Waypoints outside the view stay at the map edge in their direction, dimmed.
   - In the 3D view, each waypoint's number and distance float over its spot in pink, drawn on top of walls so you can find it from anywhere, such as "2  140 m  up". "up" or "down" is added when it is more than 3 m above or below you. A waypoint placed on a panned map has no height, so its marker floats at your height. Without an Employee Locator only the number is shown.
@@ -141,6 +141,12 @@ The facility map is one seamless plan of the facility, built offline from the le
   - When you host or play alone, the entry is the world save's name. As a client the host's save name isn't visible, so all servers share one entry; it is corrected the next time you are near your bed.
   - A bed that is gone is forgotten when you come within 30 m of its spot and the mod sees other beds there but not yours.
   - `Config.WorldMapBed = false` hides it.
+- **Dropped bag:** when you die, the bag you leave behind is shown as a red skull (the game's `icon_sadskull`) with its distance, such as "Bag  85 m", until you pick it up. Like the bed, it stays at the map edge, dimmed, when it is outside the view.
+  - The spot comes from your character's `CurrentDeathLocation`. Loaded bags (`Abiotic_PlayerCorpse_C`) with your name that are not emptied are added too, in case that spot can't be read (for example as a client).
+  - Bags are kept in `Mods/AbioticMap/deathbags.lua`, per world, like the bed. `last` there is the last death spot already noted, so a bag you picked up isn't added again.
+  - A marker goes once you come within 15 m of it (at least 15 s after dying) and no unemptied bag lies within 5 m of its spot. `Del` on the map removes the dropped-bag marker nearest the view centre if no waypoint is nearer; `Ctrl+Del` leaves bags alone.
+  - The first time the mod sees a world, an older death spot is not marked unless your bag is seen there, since that bag may be long gone.
+  - `Config.WorldMapDeathBag = false` hides them. `Ctrl+F9` logs the death spot and any loaded bags.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
 - `Config.WorldMap = false` turns the facility map off.
 
