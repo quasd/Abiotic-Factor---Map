@@ -4,7 +4,7 @@ An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod, for Windows and 
 
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
-- **Also drawn:** your bed, your waypoints, tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
+- **Also drawn:** your bed, your waypoints (also shown in the 3D view), tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
 - **Your position** shows only while you carry an Employee Locator (configurable).
 - **Other players** are shown on the map and as nameplates.
 - **Images:** the facility map layers are rendered from the game's level geometry. The markers use the game's own icons. The mod ships no third-party images and does not show the game's paper map pictures.
@@ -129,6 +129,8 @@ The facility map is one seamless plan of the facility, built offline from the le
 - **Legend:** a box in the map's bottom-left corner says what each colour and symbol means: you, other players, your bed, waypoints, tram track and stations, the three kinds of button, and faded floors. `L` hides or shows it; `Config.WorldMapLegend = false` starts with it hidden. Rows for markers you have turned off are left out.
 - **Waypoints:** press `P` to mark a spot. It goes where you stand. To place it elsewhere, pan with the arrows first; a small pink cross shows the view centre while you are panned.
   - Each waypoint is a pink diamond with its number and its distance from you, such as "2  140 m". Waypoints outside the view stay at the map edge in their direction, dimmed.
+  - In the 3D view, each waypoint's number and distance float over its spot in pink, drawn on top of walls so you can find it from anywhere, such as "2  140 m  up". "up" or "down" is added when it is more than 3 m above or below you. A waypoint placed on a panned map has no height, so its marker floats at your height. Without an Employee Locator only the number is shown.
+  - `Config.WaypointsIn3D = false` turns the 3D markers off. `Config.WaypointMarkerScale` sets their size. They are drawn by the engine; if that fails (see the log), or with `Config.WaypointMarkerMode = "overlay"`, the mod places them itself about 30 times per second.
   - `Del` removes the waypoint nearest the view centre; `Ctrl+Del` removes all of them.
   - They are saved in `Mods/AbioticMap/waypoints.lua` and shared by all your saves. They are not shared with other players.
   - Up to 50 waypoints. The keys are `Config.Keys.Waypoint` and `Config.Keys.RemoveWaypoint`.

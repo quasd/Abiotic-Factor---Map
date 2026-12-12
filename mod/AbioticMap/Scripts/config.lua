@@ -96,6 +96,18 @@ Config.NameplateFarOpacity = 0.6
 Config.NameplateOcclusion = "dim"
 Config.NameplateOccludedOpacity = 0.45
 
+-- Waypoints in the 3D view: each waypoint's number and distance float over its
+-- spot, on top of walls (hidden while the map is open). Without an Employee
+-- Locator (Config.MapNeedsLocator) only the number is shown.
+Config.WaypointsIn3D = true
+-- "engine" (default): drawn by the engine, pinned to the spot, no lag;
+-- "overlay": placed by the mod about 30 times per second (used automatically
+-- if "engine" fails).
+Config.WaypointMarkerMode = "engine"
+Config.WaypointMarkerScale = 1.0     -- font size multiplier
+Config.WaypointMarkerHeight = 60     -- cm above the saved spot (about head height)
+Config.WaypointFloorHint = 300       -- cm: further above / below than this adds "up" / "down"
+
 -- How often the marker is refreshed while the map is open (milliseconds).
 Config.UpdateIntervalMs = 33
 

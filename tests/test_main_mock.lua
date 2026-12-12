@@ -1155,6 +1155,80 @@ do
     assert(pawn.CurrentHotbarSlotSelected.Index_5_6BDC7B3944A5DE0B319F9FA20720872F == 3, "closed map: hotbar scrolls")
 end
 
+-- Waypoints in the 3D view: number and distance float over each waypoint
+do
+    local Config = package.loaded["config"]
+    Config.MapNeedsLocator = false
+    World.level, World.loc = "Facility_Office1", { X = 0, Y = 0, Z = 100 }
+    press("KEY_M"); frames(2)
+    press("KEY_DEL+MOD_CONTROL"); frame()
+    press("KEY_P"); frame()                              -- 1: at you (X 0, Y 0, Z 100)
+    press("KEY_RIGHT_ARROW"); frame(); press("KEY_P"); frame()   -- 2: panned (u 630), no height
+    press("KEY_HOME"); press("KEY_M"); frame()
+    rawset(currentPC, "PlayerCameraManager", MockObj("PlayerCameraManager", {
+        GetCameraLocation = function() return { X = -1000, Y = 0, Z = 160 } end,
+        GetCameraRotation = function() return { Pitch = 0, Yaw = World.camYaw or 0, Roll = 0 } end,
+        GetFOVAngle = function() return 90 end,
+    }))
+    local function newest(pattern)
+        for i = #created, 1, -1 do
+            local t = lastText(created[i])
+            if t and t:match(pattern) then return created[i], t end
+        end
+    end
+
+    -- overlay: placed by the mod, hidden behind you
+    Config.WaypointMarkerMode = "overlay"; frames(3)
+    local o1, o2 = newest("^1  "), newest("^2  ")
+    assert(o1 and lastText(o1) == "1  0 m" and visible(o1), "overlay marker 1: " .. tostring(o1 and lastText(o1)))
+    assert(o2 and lastText(o2) == "2  6 m" and visible(o2), "overlay marker 2")
+    local q1, q2 = slotCall(o1, "SetPosition"), slotCall(o2, "SetPosition")
+    assert(math.abs(q1.X) < 1 and q2.X < -100, "markers projected: 1 ahead, 2 to the left")
+    World.camYaw = 180; frames(2)
+    assert(not visible(o1) and not visible(o2), "markers behind you hidden")
+    World.camYaw = 0
+
+    -- engine: a screen-space WidgetComponent on your character, pinned to the spot
+    local comps = {}
+    rawset(pawn, "AddComponentByClass", function(self, cls, manual, xf, deferred)
+        record(self.__name, "AddComponentByClass", cls, manual, xf, deferred)
+        local c = MockObj("WaypointComponent_" .. #comps + 1)
+        comps[#comps + 1] = c
+        return c
+    end)
+    Config.WaypointMarkerMode = "engine"; frames(3)
+    assert(#comps == 2, "a marker per waypoint: " .. #comps)
+    local function tagOf(c) return lastCall(c.__name, "SetWidget").args[1].WidgetTree.RootWidget end
+    local a = lastCall(comps[1].__name, "SetAbsolute").args
+    assert(a[1] == true and a[2] == true, "pinned to the world, not to you")
+    assert(lastCall(comps[1].__name, "SetWidgetSpace").args[1] == 1, "screen space (drawn over walls)")
+    local l1 = lastCall(comps[1].__name, "K2_SetWorldLocation").args[1]
+    local l2 = lastCall(comps[2].__name, "K2_SetWorldLocation").args[1]
+    assert(l1.X == 0 and l1.Y == 0 and l1.Z == 160, "marker 1 over its spot")
+    assert(l2.X == 0 and l2.Y == -630 and l2.Z == 160, "marker 2 (no height) at yours")
+    local t1, t2 = tagOf(comps[1]), tagOf(comps[2])
+    assert(lastText(t1) == "1  0 m" and visible(t1) and visible(t2), "engine marker text")
+    assert(not visible(o1) and not visible(o2), "overlay labels gone")
+    World.loc = { X = 500, Y = 0, Z = 700 }; frames(2)
+    assert(lastText(t1) == "1  8 m  down", "distance and floor hint: " .. lastText(t1))
+    assert(lastText(t2) == "2  8 m", "no floor hint without a height: " .. lastText(t2))
+    assert(lastCall(comps[2].__name, "K2_SetWorldLocation").args[1].Z == 760, "height follows you")
+    press("KEY_M"); frame()
+    assert(not visible(t1) and not visible(t2), "hidden under the map")
+    press("KEY_DEL+MOD_CONTROL"); press("KEY_P"); press("KEY_M"); frames(2)
+    assert(#comps == 2 and visible(t1) and not visible(t2), "removed waypoint's marker hidden, others reused")
+    -- no locator: number only
+    Config.MapNeedsLocator = true; World.selfEquip = {}; frames(16)
+    assert(lastText(t1) == "1", "no locator: number only")
+    Config.MapNeedsLocator = false
+    Config.WaypointsIn3D = false; frames(2)
+    assert(not visible(t1), "turned off")
+    Config.WaypointsIn3D = true; frames(2)
+    assert(visible(t1), "turned on again")
+    press("KEY_M"); frame(); press("KEY_DEL+MOD_CONTROL"); press("KEY_M"); frame()
+    World.loc = { X = 0, Y = 0, Z = 100 }
+end
+
 -- No refresh errors were logged
 for _, s in ipairs(printed) do
     assert(not s:find("error"), "logged error: " .. s)

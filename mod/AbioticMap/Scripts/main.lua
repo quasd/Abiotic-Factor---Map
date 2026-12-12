@@ -186,6 +186,12 @@ local Plates = {
     tags = {},              -- per pawn address: engine-drawn name tag (see CreateTag)
     tagsOk = nil,           -- engine-drawn tags usable? (nil = untested, false = overlay)
 }
+-- Waypoints in the 3D view (functions further down, before RefreshPlates).
+local Beacons = {
+    tags = {},              -- per waypoint index: engine-drawn marker (or overlay label)
+    ok = nil,               -- engine-drawn markers usable? (nil = untested, false = overlay)
+    widget = nil, ui = nil, hidden = false,   -- the overlay fallback
+}
 
 local function GetLocalPC()
     if Valid(State.pc) then return State.pc end
@@ -1107,6 +1113,9 @@ local function ResetWorldState()
     if Valid(Plates.widget) then pcall(function() Plates.widget:RemoveFromParent() end) end
     Plates.widget, Plates.ui, Plates.hidden, Plates.info = nil, nil, false, {}
     Plates.tags = {}
+    if Valid(Beacons.widget) then pcall(function() Beacons.widget:RemoveFromParent() end) end
+    Beacons.widget, Beacons.ui, Beacons.hidden = nil, nil, false
+    Beacons.tags, Beacons.pawnAddr = {}, nil
 end
 
 
@@ -2086,9 +2095,181 @@ local function Occluded(pawn, target, cam, head, dist)
     return true
 end
 
+-- Waypoints in the 3D view: each waypoint's number (and distance) floats over
+-- its spot, drawn on top of walls so it can be found from anywhere. Drawn by
+-- the engine: a screen-space WidgetComponent on your own character, pinned to
+-- the world spot (absolute location), so it stays put without lag. Placed by
+-- the mod in an overlay instead with Config.WaypointMarkerMode = "overlay", or
+-- when the engine way fails.
+function Beacons.On() return Config.WaypointsIn3D ~= false end
+
+-- World spot of a waypoint (map frame u = -Y, v = X). One added on a panned map
+-- has no height: it floats at yours.
+function Beacons.Spot(wp, loc)
+    return { x = wp.v, y = -wp.u, z = (wp.z or loc.Z) + (Config.WaypointMarkerHeight or 60) }
+end
+
+function Beacons.Text(i, wp, loc)
+    if Config.MapNeedsLocator ~= false and not State.selfPager then return tostring(i) end
+    local dz = (wp.z or loc.Z) - loc.Z
+    local d = math.sqrt((wp.v - loc.X) ^ 2 + (-wp.u - loc.Y) ^ 2 + dz ^ 2) / 100
+    local text = string.format("%d  %.0f m", i, d)
+    if math.abs(dz) > (Config.WaypointFloorHint or 300) then text = text .. (dz > 0 and "  up" or "  down") end
+    return text
+end
+
+function Beacons.Style(tag, text, size)
+    if tag.size ~= size then
+        tag.size = size
+        SetFontSize(tag.tb, size, true, 1)
+        SetTextColor(tag.tb, WAYPOINT_COLOR)
+    end
+    if tag.text ~= text then tag.text = text; SetText(tag.tb, text) end
+end
+
+function Beacons.Create(pawn)
+    local cls = Find("/Script/UMG.WidgetComponent")
+    if not cls then error("WidgetComponent class not found") end
+    local widget, tree = NewHost()
+    if not widget then error(tree) end
+    local tb = NewWidget("/Script/UMG.TextBlock", tree)
+    tree.RootWidget = tb
+    local comp = pawn:AddComponentByClass(cls, false, {
+        Translation = { X = 0, Y = 0, Z = 0 },
+        Rotation = { X = 0, Y = 0, Z = 0, W = 1 },
+        Scale3D = { X = 1, Y = 1, Z = 1 },
+    }, false)
+    if not Valid(comp) then error("AddComponentByClass returned no component") end
+    comp:SetAbsolute(true, true, true)                  -- pinned to the world, not to you
+    comp:SetWidgetSpace(WIDGET_SPACE_SCREEN)
+    comp:SetDrawAtDesiredSize(true)
+    comp:SetPivot({ X = 0.5, Y = 1 })
+    pcall(function() comp:SetCollisionEnabled(0) end)
+    comp:SetWidget(widget)
+    Show(tb, false)
+    return { comp = comp, tb = tb, shown = false }
+end
+
+function Beacons.Hide(from)
+    for i, tag in pairs(Beacons.tags) do
+        if i >= (from or 1) and Valid(tag.tb) then ShowTag(tag, false) end
+    end
+    if not from and Valid(Beacons.widget) and not Beacons.hidden then
+        pcall(function() Beacons.widget:SetVisibility(VIS_COLLAPSED) end)
+        Beacons.hidden = true
+    end
+end
+
+function Beacons.Overlay()
+    if Valid(Beacons.widget) and Beacons.ui then return true end
+    local ok, widget, tree, root = pcall(CreateHost)
+    if not ok or not widget then
+        if not Beacons.buildLogged then
+            Beacons.buildLogged = true
+            Log("waypoint markers not built: %s", tostring(ok and tree or widget))
+        end
+        return false
+    end
+    widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
+    widget:AddToViewport(Config.NameplateZOrder or 5)
+    Beacons.widget, Beacons.ui, Beacons.hidden = widget, { tree = tree, root = root }, false
+    Beacons.tags = {}
+    return true
+end
+
+function Beacons.Refresh(pc, pawn)
+    if not Beacons.On() or #Waypoints == 0 then Beacons.Hide() return end
+    local loc = pawn:K2_GetActorLocation()
+    local mode = Config.WaypointMarkerMode or "engine"
+    local addr = pawn:GetAddress()
+    if Beacons.mode ~= mode or Beacons.pawnAddr ~= addr then
+        -- mode changed, or a new body (respawn): the old markers went with the old one
+        Beacons.Hide()
+        if Beacons.mode ~= mode then Beacons.ok = nil end
+        Beacons.mode, Beacons.pawnAddr, Beacons.tags = mode, addr, {}
+        if Valid(Beacons.widget) then pcall(function() Beacons.widget:RemoveFromParent() end) end
+        Beacons.widget, Beacons.ui = nil, nil
+    end
+    if not Beacons.size or Plates.tick % 30 == 1 then
+        local w, h, sc = ViewportInfo(pc)
+        Beacons.size = math.floor(Clamp(math.min(w, h) / sc * 0.015, 9, 18)
+            * (Config.WaypointMarkerScale or 1) + 0.5)
+    end
+    if mode ~= "overlay" and Beacons.ok ~= false then
+        for i, wp in ipairs(Waypoints) do
+            local tag = Beacons.tags[i]
+            if not (tag and Valid(tag.comp) and Valid(tag.tb)) then
+                local ok, res = pcall(Beacons.Create, pawn)
+                if not ok then
+                    if Beacons.ok == nil then
+                        Beacons.ok = false
+                        Log("waypoint markers: engine-drawn markers unusable (%s), using the overlay", tostring(res))
+                        Beacons.Hide()
+                        Beacons.tags = {}
+                    elseif not Beacons.errLogged then
+                        Beacons.errLogged = true
+                        Log("waypoint markers: marker not created: %s", tostring(res))
+                    end
+                    return
+                end
+                tag = res
+                Beacons.tags[i] = tag
+                if Beacons.ok == nil then
+                    Beacons.ok = true
+                    Log("waypoint markers: drawn by the engine (screen-space WidgetComponent)")
+                end
+            end
+            local p = Beacons.Spot(wp, loc)
+            if not tag.p or math.abs(tag.p.x - p.x) + math.abs(tag.p.y - p.y) + math.abs(tag.p.z - p.z) > 10 then
+                tag.comp:K2_SetWorldLocation({ X = p.x, Y = p.y, Z = p.z }, false, {}, true)
+                tag.p = p
+            end
+            Beacons.Style(tag, Beacons.Text(i, wp, loc), Beacons.size)
+            ShowTag(tag, true)
+        end
+        Beacons.Hide(#Waypoints + 1)
+        return
+    end
+
+    -- overlay: placed by the mod each tick; hidden while behind you or off screen
+    local cam = CameraView(pc)
+    if not cam or not Beacons.Overlay() then Beacons.Hide() return end
+    local pxW, pxH, scale = ViewportInfo(pc)
+    local any = false
+    for i, wp in ipairs(Waypoints) do
+        local lb = Beacons.tags[i]
+        if not lb then
+            local tb = NewWidget("/Script/UMG.TextBlock", Beacons.ui.tree)
+            local slot = Place(Beacons.ui.root, tb, 1, 0.5, 1)
+            slot:SetAutoSize(true)
+            Show(tb, false)
+            lb = { tb = tb, slot = slot, shown = false }
+            Beacons.tags[i] = lb
+        end
+        local sx, sy = ProjectToScreen(pc, cam, Beacons.Spot(wp, loc), pxW, pxH)
+        if sx and (sx < 0 or sx > pxW or sy < 0 or sy > pxH) then sx = nil end
+        if sx then
+            Beacons.Style(lb, Beacons.Text(i, wp, loc), Beacons.size)
+            lb.slot:SetPosition({ X = (sx - pxW / 2) / scale, Y = (sy - pxH / 2) / scale })
+            any = true
+        end
+        ShowTag(lb, sx ~= nil)
+    end
+    Beacons.Hide(#Waypoints + 1)
+    if any and Beacons.hidden then
+        Beacons.hidden = false
+        Beacons.widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
+    end
+end
+
+local function HideAll3D()
+    HidePlates()
+    Beacons.Hide()
+end
+
 local function RefreshPlates()
     Plates.queued = false
-    if not Plates.on or State.visible then HidePlates() return end
+    if State.visible or not (Plates.on or Beacons.On()) then HideAll3D() return end
     Plates.tick = Plates.tick + 1
     -- Re-find the controller only now and then; GetLocalPC scans all controllers.
     local pc = State.pc
@@ -2097,10 +2278,16 @@ local function RefreshPlates()
         State.worldChanged = false
         ResetWorldState()
     end
-    if not pc then HidePlates() return end
+    if not pc then HideAll3D() return end
     local pawn = pc.Pawn
-    if not Valid(pawn) then HidePlates() return end
+    if not Valid(pawn) then HideAll3D() return end
     if Plates.tick % 15 == 1 then UpdateOthers(pawn) end
+    local okB, errB = pcall(Beacons.Refresh, pc, pawn)
+    if not okB and not Beacons.errLogged then
+        Beacons.errLogged = true
+        Log("waypoint marker error: %s", tostring(errB))
+    end
+    if not Plates.on then HidePlates() return end
 
     local mode = Config.NameplateMode or "engine"
     if Plates.mode ~= mode then
@@ -2286,7 +2473,7 @@ local function StartLoop()
         n = n + 1
         if State.visible then QueueRefresh()
         else
-            if Plates.on then QueuePlates() end
+            if Plates.on or (Beacons.On() and #Waypoints > 0) then QueuePlates() end
             if n % every == 0 and WorldOn()
                 and ((Config.WorldMapReveal or "visited") == "visited" or Config.WorldMapBed ~= false) then
                 QueueExplore()
@@ -2303,7 +2490,7 @@ local function SetVisible(on)
     State.visible = on
     Wheel.ticks, Wheel.keep, Wheel.last = 0, nil, nil
     if on then
-        ExecuteInGameThread(HidePlates)   -- the map covers the 3D view
+        ExecuteInGameThread(HideAll3D)    -- the map covers the 3D view
         State.tick = 0
         StartLoop()
         QueueRefresh()
@@ -2529,6 +2716,8 @@ local function DumpDiagnostics()
             Log("  other player %-20s pager=%-5s inv readable=%s (%d items) shown=%s", o.name,
                 tostring(o.pager), tostring(oReadable), #oRows, tostring(OtherVisible(o)))
         end
+        Log("Waypoint markers: %s, mode %s, engine-drawn ok=%s, %d waypoints", tostring(Beacons.On()),
+            tostring(Config.WaypointMarkerMode or "engine"), tostring(Beacons.ok), #Waypoints)
         Log("---------------------")
     end)
 end
@@ -2573,7 +2762,7 @@ for _, st in ipairs(Steps) do
 end
 
 
-if Plates.on or (WorldOn() and (Config.WorldMapReveal or "visited") == "visited") then StartLoop() end
+if Plates.on or Beacons.On() or (WorldOn() and (Config.WorldMapReveal or "visited") == "visited") then StartLoop() end
 
 Log("loaded: facility map %s (%d layers), %d paper maps tracked; toggle with %s, Ctrl+%s for diagnostics",
     WorldOn() and "on" or "off", #WorldLayers, #MapOrder, Config.Keys.Toggle, Config.Keys.Debug)

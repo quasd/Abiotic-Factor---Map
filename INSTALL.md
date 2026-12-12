@@ -70,7 +70,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 | `Page Up` / `Page Down` or mouse wheel | zoom |
 | arrow keys | pan (`Home` centres on you again) |
 | `L` | show / hide the colour legend |
-| `P` | add a waypoint where you stand (or at the view centre after panning) |
+| `P` | add a waypoint where you stand (or at the view centre after panning); its number and distance also float over the spot in the 3D view |
 | `Del` / `Ctrl+Del` | remove the nearest waypoint / all waypoints |
 | `F7` | other players' nameplates on / off |
 
