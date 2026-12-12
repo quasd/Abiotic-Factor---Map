@@ -259,6 +259,18 @@ local State = {
     panU = 0, panV = 0,     -- facility map pan from the player (world units)
     legend = Config.WorldMapLegend ~= false,   -- colour key in the map corner
 }
+-- Like pcall, but logs calls that stall the frame (>= 8 ms; per name at most every 10 s).
+State.slowAt = {}
+function State.Timed(name, fn, ...)
+    local t0 = os.clock()
+    local ok, err = pcall(fn, ...)
+    local ms = (os.clock() - t0) * 1000
+    if ms >= 8 and os.time() - (State.slowAt[name] or 0) >= 10 then
+        State.slowAt[name] = os.time()
+        Log("slow: %s took %.0f ms", name, ms)
+    end
+    return ok, err
+end
 
 -- Nameplates over other players' heads (a second, separate overlay widget).
 local Plates = {
@@ -2311,7 +2323,7 @@ local function RefreshWorld(ui, pawn)
         Show(w.waypoints[i].tb, false)
     end
     -- Bed: like a waypoint, kept at the edge when outside the view.
-    if State.tick % 30 == 1 then pcall(Bed.Update, pawn, State.tick == 1) end
+    if State.tick % 30 == 1 then State.Timed("bed", Bed.Update, pawn, State.tick == 1) end
     local bed = Config.WorldMapBed ~= false and Bed.key and Bed.spots[Bed.key]
     local wb = w.bed
     if bed then
@@ -2340,7 +2352,7 @@ local function RefreshWorld(ui, pawn)
     Show(wb.img, bed and true or false)
     Show(wb.tb, bed and true or false)
     -- Death bags: like the bed, until picked up.
-    if State.tick % 30 == 16 then pcall(Bag.Update, pawn, State.tick == 16) end
+    if State.tick % 30 == 16 then State.Timed("bag", Bag.Update, pawn, State.tick == 16) end
     local bags = Config.WorldMapDeathBag ~= false and Bag.Spots() or {}
     for i, bag in ipairs(bags) do
         local wg = w.bags[i]
@@ -2386,7 +2398,7 @@ local function RefreshWorld(ui, pawn)
     end
     -- NPCs and vendors: an icon and the name, only inside the view.
     if State.tick % 30 == 8 then
-        local ok, err = pcall(NPC.Update, pawn, State.tick == 8)
+        local ok, err = State.Timed("npcs", NPC.Update, pawn, State.tick == 8)
         if not ok and not NPC.errLogged then NPC.errLogged = true; Log("npcs: %s", tostring(err)) end
     end
     w.npcs = w.npcs or {}
@@ -2554,12 +2566,12 @@ local function Refresh()
     State.tick = State.tick + 1
     if State.tick % 15 == 1 then
         UpdateLayout(false)
-        State.owned, State.ownedKnown = ReadOwnedMaps(pawn)
+        State.Timed("owned maps", function() State.owned, State.ownedKnown = ReadOwnedMaps(pawn) end)
         DetectSector(pawn)
         MarkVisited(State.worldLevel)
-        UpdateOthers(pawn)
+        State.Timed("players", UpdateOthers, pawn)
     end
-    if State.tick % 300 == 1 and Config.WorldMapKeypads ~= false then pcall(Keypads.Scan, State.pc) end
+    if State.tick % 300 == 1 and Config.WorldMapKeypads ~= false then State.Timed("keypads", Keypads.Scan, State.pc) end
     RefreshWorld(ui, pawn)
 end
 
@@ -3065,7 +3077,7 @@ local function QueuePlates()
     if Plates.queued then return end
     Plates.queued = true
     ExecuteInGameThread(function()
-        local ok, err = pcall(RefreshPlates)
+        local ok, err = State.Timed("nameplates", RefreshPlates)
         if not ok then
             Plates.queued = false
             Log("nameplate error: %s", tostring(err))
@@ -3077,7 +3089,7 @@ local function QueueRefresh()
     if State.refreshQueued then return end
     State.refreshQueued = true
     ExecuteInGameThread(function()
-        local ok, err = pcall(Refresh)
+        local ok, err = State.Timed("map update", Refresh)
         if not ok then
             State.refreshQueued = false
             Log("refresh error: %s", tostring(err))
@@ -3090,7 +3102,7 @@ end
 local function QueueExplore()
     ExecuteInGameThread(function()
         local pawn
-        pcall(function()
+        State.Timed("explore: area", function()
             pawn = GetPawn()
             if pawn and (Config.WorldMapReveal or "visited") == "visited" then
                 DetectSector(pawn)
@@ -3098,17 +3110,17 @@ local function QueueExplore()
             end
         end)
         if pawn then
-            local ok, err = pcall(Bed.Update, pawn)
+            local ok, err = State.Timed("explore: bed", Bed.Update, pawn)
             if not ok and not Bed.errLogged then
                 Bed.errLogged = true
                 Log("bed: %s", tostring(err))
             end
-            ok, err = pcall(Bag.Update, pawn)
+            ok, err = State.Timed("explore: bag", Bag.Update, pawn)
             if not ok and not Bag.errLogged then
                 Bag.errLogged = true
                 Log("death bag: %s", tostring(err))
             end
-            ok, err = pcall(NPC.Update, pawn)
+            ok, err = State.Timed("explore: npcs", NPC.Update, pawn)
             if not ok and not NPC.errLogged then
                 NPC.errLogged = true
                 Log("npcs: %s", tostring(err))
