@@ -29,7 +29,7 @@ Obj.__index = function(self, k)
     -- any other method: record and return a generic mock (e.g. canvas slot)
     return function(s, ...)
         record(rawget(s, "__name"), k, ...)
-        if k == "AddChildToCanvas" then return MockObj("CanvasPanelSlot") end
+        if k == "AddChildToCanvas" then return MockObj("CanvasPanelSlot:" .. rawget(..., "__name")) end
         return nil
     end
 end
@@ -45,6 +45,7 @@ local World = {
     yaw = 0,
     level = "Facility_Dam_Lower",
     maps = { "Map_Dam", "map_office1" },   -- the game really returns lower-case names for some rows
+    viewport = { X = 1920, Y = 1080, scale = 1.0 },   -- pixels and DPI scale
 }
 
 local function FNameMock(s) return { ToString = function() return s end } end
@@ -96,6 +97,10 @@ local function Asset(path) textures[path] = textures[path] or MockObj("Texture2D
 
 local known = {
     ["/Script/UMG.Default__WidgetBlueprintLibrary"] = WBL,
+    ["/Script/UMG.Default__WidgetLayoutLibrary"] = MockObj("Default__WidgetLayoutLibrary", {
+        GetViewportSize = function() return { X = World.viewport.X, Y = World.viewport.Y } end,
+        GetViewportScale = function() return World.viewport.scale end,
+    }),
     ["/Script/Engine.Default__KismetSystemLibrary"] = MockObj("Default__KismetSystemLibrary"),
     ["/Script/UMG.CanvasPanel"] = MockObj("Class /Script/UMG.CanvasPanel", { __cls = "CanvasPanel" }),
     ["/Script/UMG.Image"] = MockObj("Class /Script/UMG.Image", { __cls = "Image" }),
@@ -177,7 +182,15 @@ local function lastCall(objPrefix, method)
         if c.m == method and c.obj:find(objPrefix, 1, true) == 1 then return c end
     end
 end
-local function widgetOfRole(idx) return created[idx] end
+local function slotCall(w, method)
+    local c = lastCall("CanvasPanelSlot:" .. w.__name, method)
+    return c and c.args[1]
+end
+-- Screen rectangle of a centre-anchored, centre-aligned child (Slate units).
+local function rect(w)
+    local p, sz = assert(slotCall(w, "SetPosition"), "no position"), assert(slotCall(w, "SetSize"), "no size")
+    return p.X - sz.X / 2, p.Y - sz.Y / 2, p.X + sz.X / 2, p.Y + sz.Y / 2, sz
+end
 local function lastText(w)
     local c = lastCall(w.__name, "SetText")
     return c and c.args[1].text
@@ -199,9 +212,9 @@ assert(hostWidget.WidgetTree.RootWidget and hostWidget.WidgetTree.RootWidget.__c
 assert(lastCall(hostWidget.__name, "AddToViewport"), "added to viewport")
 
 -- roles by creation order in BuildOverlay
-local root, bg, frameW, map, unknown = created[1], created[2], created[3], created[4], created[5]
-local marker = created[5 + 8 + 2 + 1]
-local title, status = created[5 + 8 + 2 + 2], created[5 + 8 + 2 + 3]
+local root, bg, panel, screen, rule, map, unknown = table.unpack(created, 1, 7)
+local marker = created[7 + 8 + 2 + 1]
+local title, status = created[7 + 8 + 2 + 2], created[7 + 8 + 2 + 3]
 assert(map.__class == "Image" and unknown.__class == "TextBlock" and title.__class == "TextBlock", "widget roles")
 local brush = lastCall(map.__name, "SetBrushFromTexture")
 assert(brush and brush.args[1].__name:find("Map_Dam.Map_Dam", 1, true), "Dam texture applied")
@@ -231,11 +244,12 @@ press("KEY_F8")
 World.yaw = 90
 frames(1)
 assert(visible(marker), "marker visible after calibration")
-local pos = lastCall("CanvasPanelSlot", "SetPosition") -- last slot positioned is marker
-local W, H = 1500, 750
-local ex, ey = -W / 2 + 672 / 1024 * W, -H / 2 + 296 / 512 * H
-assert(math.abs(pos.args[1].X - ex) < 1e-6 and math.abs(pos.args[1].Y - ey) < 1e-6,
-    string.format("marker pos %.2f,%.2f expected %.2f,%.2f", pos.args[1].X, pos.args[1].Y, ex, ey))
+local pos = slotCall(marker, "SetPosition")
+local msz, mpos = slotCall(map, "SetSize"), slotCall(map, "SetPosition")
+local W, H = msz.X, msz.Y
+local ex, ey = -W / 2 + 672 / 1024 * W, mpos.Y - H / 2 + 296 / 512 * H
+assert(math.abs(pos.X - ex) < 1e-6 and math.abs(pos.Y - ey) < 1e-6,
+    string.format("marker pos %.2f,%.2f expected %.2f,%.2f", pos.X, pos.Y, ex, ey))
 assert(lastCall(marker.__name, "SetRenderTransformAngle"), "marker rotated")
 
 -- Fog of war: Office 1 found, Office 2 not
@@ -301,6 +315,64 @@ press("KEY_M"); frames(2)
 assert(hostWidget == hostBefore and countCreated() == createdBefore, "overlay reused on reopen")
 local show = lastCall(hostWidget.__name, "SetVisibility")
 assert(show and show.args[1] == 3, "overlay visible again")
+
+-- Layout follows the viewport: everything stays on screen, map stays 2:1 and centred.
+local fontAsset = textures["/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font.texgyreadventor_Font"]
+assert(fontAsset, "game font loaded")
+local function role(i) return created[#created - 20 + i] end
+local cases = {
+    { 1280, 720, 720 / 1080 },       -- 720p, DPI 0.667
+    { 2560, 1440, 1440 / 1080 },     -- 1440p, DPI 1.333
+    { 3440, 1440, 1440 / 1080 },     -- ultrawide 21:9
+    { 5120, 1440, 1440 / 1080 },     -- super ultrawide 32:9
+    { 2160, 1300, 1300 / 1080 },     -- owner's window
+    { 1080, 1920, 1080 / 1080 },     -- portrait (worst case for width)
+}
+for _, c in ipairs(cases) do
+    World.viewport = { X = c[1], Y = c[2], scale = c[3] }
+    frames(15)
+    local vw, vh = c[1] / c[3], c[2] / c[3]
+    local tag = string.format("%dx%d", c[1], c[2])
+    local cpanel, cmap, ctitle, cstatus, cunknown = role(3), role(6), role(19), role(20), role(7)
+    for _, w in ipairs({ cpanel, cmap, ctitle, cstatus, cunknown, role(4) }) do
+        local l, t, r, b = rect(w)
+        assert(l >= -vw / 2 and r <= vw / 2 and t >= -vh / 2 and b <= vh / 2,
+            string.format("%s: %s outside viewport (%.0f,%.0f,%.0f,%.0f) in %.0fx%.0f", tag, w.__name, l, t, r, b, vw, vh))
+    end
+    local pl, pt, pr, pb = rect(cpanel)
+    local ml, mt, mr, mb, msz2 = rect(cmap)
+    assert(math.abs(msz2.X - 2 * msz2.Y) < 1e-6, tag .. ": map not 2:1")
+    assert(math.abs(ml + mr) < 1e-6, tag .. ": map not centred horizontally")
+    local margin = math.min(vw, vh) * 0.04 - 1e-6
+    assert(pl >= -vw / 2 + margin and pt >= -vh / 2 + margin and pr <= vw / 2 - margin and pb <= vh / 2 - margin,
+        tag .. ": panel inside safe margin")
+    assert(math.min(vw / 2 - pr, vh / 2 - pb) < margin + 2, tag .. ": panel fills the free space")
+    for _, w in ipairs({ ctitle, cstatus }) do
+        local l, t, r, b = rect(w)
+        assert(l >= pl and r <= pr and t >= pt and b <= pb, tag .. ": text outside panel " .. w.__name)
+        assert(b <= mt + 1e-6 or t >= mb - 1e-6, tag .. ": text overlaps map " .. w.__name)
+    end
+    -- status: game font, wrapped and clipped to its box; lines short enough to fit
+    local f = lastCall(cstatus.__name, "SetFont").args[1]
+    assert(f.FontObject == fontAsset and f.Size >= 9, tag .. ": status font")
+    assert(lastCall(cstatus.__name, "SetAutoWrapText").args[1] == true, tag .. ": status wraps")
+    assert(lastCall(cstatus.__name, "SetClipping"), tag .. ": status clipped")
+    local _, st, _, sb, ssz = rect(cstatus)
+    local text = lastText(cstatus)
+    local lines = 0
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+        lines = lines + 1
+        -- texgyreadventor averages ~0.55 em per glyph; allow a little slack
+        assert(#line * f.Size * 0.55 <= ssz.X, string.format("%s: status line too wide for %.0f: %s", tag, ssz.X, line))
+    end
+    assert(lines == 2, tag .. ": two status lines")
+end
+-- Everything was laid out on the existing widget, nothing rebuilt
+assert(hostWidget == hostBefore, "resize reuses the overlay")
+for _, w in ipairs(created) do
+    local v = lastCall(w.__name, "SetVisibility")
+    assert(not v or v.args[1] == 1 or v.args[1] == 3, "only Collapsed / HitTestInvisible used")
+end
 press("KEY_M")
 
 -- No refresh errors were logged

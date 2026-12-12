@@ -42,6 +42,9 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_arrow_left` (the marker; it
 - `UUserWidget` can't be built directly, because the native class is abstract for `CreateWidget`. Instead the mod creates `/Game/Blueprints/Widgets/Trading/W_TraderItem_Entry_Blank.W_TraderItem_Entry_Blank_C` (an `AbioticWidget` whose root is a `Spacer`) with `WidgetBlueprintLibrary:Create`.
 - It then sets `WidgetTree.RootWidget` to a `CanvasPanel` built with `StaticConstructObject`, adds `Image`/`TextBlock` children, and calls `AddToViewport(60)`. All widgets are `HitTestInvisible`, so mouse and keyboard input still reach the game.
 - Updates run every ~33 ms from `LoopAsync` and are queued onto the game thread with `ExecuteInGameThread`.
+- Layout: the mod reads the viewport with `WidgetLayoutLibrary:GetViewportSize` / `GetViewportScale` and divides pixels by the DPI scale to get Slate units. It fits a PDA-style panel (header, 2:1 map, two-line footer) inside a safe margin (`Config.SafeMargin`, 4% of the shorter side) and re-applies sizes and font sizes when the viewport changes; the widgets are not rebuilt. Text boxes are as wide as the map, wrap, and clip to their bounds, so text can't leave the panel.
+- Style: colours come from the GatePal journal PDA (`/Game/Textures/GUI/Journal/journal_pda_bg`: charcoal bezel, green screen, pale grey-blue text). Text uses the game's UI font `/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font` (faces `Default` / `Bold`). If the font can't be loaded, the default font is kept and only its size changes.
+- Untested in game: whether UE4SS accepts the `SetFont` struct with `TypefaceFontName`. Every styling call is wrapped in `pcall`, so a failure leaves default styling instead of breaking the overlay.
 
 ## Risks / unknowns (no in-game run yet)
 

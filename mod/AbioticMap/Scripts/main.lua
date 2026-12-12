@@ -256,6 +256,19 @@ end
 -- Overlay widget
 ------------------------------------------------------------------------------
 local VIS_COLLAPSED, VIS_HIT_TEST_INVISIBLE = 1, 3
+local CLIP_TO_BOUNDS = 1
+local JUSTIFY_LEFT, JUSTIFY_CENTER = 0, 1
+
+-- Palette taken from the game's GatePal PDA (Textures/GUI/Journal/journal_pda_bg):
+-- charcoal bezel, green screen, pale grey-blue lettering. UMG colours are linear.
+local Style = {
+    Bezel  = { R = 0.022, G = 0.024, B = 0.031, A = 0.97 },
+    Screen = { R = 0.050, G = 0.170, B = 0.125, A = 1.0 },
+    Rule   = { R = 0.110, G = 0.320, B = 0.240, A = 1.0 },
+    Title  = { R = 0.800, G = 0.820, B = 0.900, A = 1.0 },
+    Text   = { R = 0.560, G = 0.600, B = 0.680, A = 1.0 },
+    Shadow = { R = 0, G = 0, B = 0, A = 0.7 },
+}
 
 local function NewWidget(classPath, outer)
     local cls = Find(classPath)
@@ -265,10 +278,11 @@ local function NewWidget(classPath, outer)
     return w
 end
 
-local function Place(canvas, child, z, ax, ay, alx, aly)
+-- Every child is anchored at the screen centre; positions are offsets from it.
+local function Place(canvas, child, z, alx, aly)
     local slot = canvas:AddChildToCanvas(child)
     slot:SetZOrder(z or 0)
-    slot:SetAnchors({ Minimum = { X = ax, Y = ay }, Maximum = { X = ax, Y = ay } })
+    slot:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } })
     slot:SetAlignment({ X = alx or 0.5, Y = aly or 0.5 })
     return slot
 end
@@ -281,14 +295,121 @@ local function Show(w, on)
     if Valid(w) then w:SetVisibility(on and VIS_HIT_TEST_INVISIBLE or VIS_COLLAPSED) end
 end
 
+local function Clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
+
+-- Viewport size in Slate units (pixels / DPI scale). Falls back to 1080p.
+local function ViewportSlateSize(pc)
+    local WLL = Find("/Script/UMG.Default__WidgetLayoutLibrary")
+    local w, h, scale
+    if WLL and pc then
+        pcall(function()
+            local v = WLL:GetViewportSize(pc)
+            w, h = v.X, v.Y
+        end)
+        pcall(function() scale = WLL:GetViewportScale(pc) end)
+    end
+    if type(w) ~= "number" or type(h) ~= "number" or w < 64 or h < 64 then return 1920, 1080 end
+    if type(scale) ~= "number" or scale <= 0.05 then scale = 1 end
+    return w / scale, h / scale
+end
+
+-- Pure layout maths, all in Slate units relative to the screen centre.
+-- The panel (bezel) holds a header with the sector name, the 2:1 map screen,
+-- and a two-line footer; it is fitted inside the viewport minus a safe margin.
+local function ComputeLayout(vw, vh)
+    local short = math.min(vw, vh)
+    local L = { vw = vw, vh = vh }
+    L.margin = Clamp(short * Config.SafeMargin, 8, 96)
+    L.pad = Clamp(short * 0.014, 4, 18)
+    L.titleSize = math.floor(Clamp(short * 0.026, 12, 30))
+    L.textSize = math.floor(Clamp(short * 0.0165, 9, 18))
+    L.headerH = math.floor(L.titleSize * 1.7)
+    L.lineH = math.ceil(L.textSize * 1.45)
+    L.footerH = L.lineH * 2 + L.pad
+    local availW = vw - 2 * L.margin - 2 * L.pad
+    local availH = vh - 2 * L.margin - 2 * L.pad - L.headerH - L.footerH
+    L.mapW = math.max(64, math.min(availW, 2 * availH) * Config.MapScale)
+    L.mapH = L.mapW / 2
+    L.panelW = L.mapW + 2 * L.pad
+    L.panelH = L.mapH + 2 * L.pad + L.headerH + L.footerH
+    local top = -L.panelH / 2
+    L.titleY = top + L.pad + L.headerH / 2
+    L.mapY = top + L.pad + L.headerH + L.mapH / 2
+    L.footerY = L.mapY + L.mapH / 2 + L.pad / 2 + L.footerH / 2
+    L.marker = Clamp(L.mapH * 0.05, 16, Config.MarkerSize)
+    L.dot = Clamp(L.mapH * 0.014, 5, 12)
+    L.cursor = Clamp(L.mapH * 0.04, 14, 32)
+    return L
+end
+
 local function MapSize()
-    local w = Config.MapWidth
-    return w, w * Config.TextureSize.Y / Config.TextureSize.X
+    local L = State.layout
+    if L then return L.mapW, L.mapH end
+    return 1000, 500
 end
 
 local function TexToSlot(u, v)
     local W, H = MapSize()
-    return -W / 2 + u / Config.TextureSize.X * W, -H / 2 + v / Config.TextureSize.Y * H
+    local cy = State.layout and State.layout.mapY or 0
+    return -W / 2 + u / Config.TextureSize.X * W, cy - H / 2 + v / Config.TextureSize.Y * H
+end
+
+local GameFont
+local function Font()
+    if not Valid(GameFont) then GameFont = FindOrLoad(Config.Font) end
+    return GameFont
+end
+
+local function StyleText(tb, size, bold, color, justify)
+    local font = Font()
+    pcall(function()
+        if font then
+            tb:SetFont({ FontObject = font, TypefaceFontName = FName(bold and "Bold" or "Default"),
+                         Size = size, LetterSpacing = 0, SkewAmount = 0 })
+        else
+            local f = tb.Font
+            f.Size = size
+            tb:SetFont(f)
+        end
+    end)
+    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 }) end)
+    pcall(function() tb:SetShadowOffset({ X = 1, Y = 1 }) end)
+    pcall(function() tb:SetShadowColorAndOpacity(Style.Shadow) end)
+    pcall(function() tb:SetJustification(justify or JUSTIFY_CENTER) end)
+    pcall(function() tb:SetClipping(CLIP_TO_BOUNDS) end)
+end
+
+local function SetBox(slot, w, h, x, y)
+    slot:SetAutoSize(false)
+    slot:SetSize({ X = w, Y = h })
+    slot:SetPosition({ X = x or 0, Y = y or 0 })
+end
+
+local function SetWrap(tb, width)
+    pcall(function() tb:SetAutoWrapText(true) end)
+    pcall(function() tb.WrapTextAt = width end)
+end
+
+-- Sizes, positions and fonts; re-run when the viewport size / DPI changes.
+local function ApplyLayout(ui, L)
+    SetBox(ui.panelSlot, L.panelW, L.panelH, 0, 0)
+    SetBox(ui.screenSlot, L.mapW + 4, L.mapH + 4, 0, L.mapY)
+    SetBox(ui.ruleSlot, L.mapW, math.max(1, math.floor(L.pad / 4)), 0, L.mapY - L.mapH / 2 - L.pad / 2)
+    SetBox(ui.mapSlot, L.mapW, L.mapH, 0, L.mapY)
+    local inner = L.mapW * 0.8
+    SetBox(ui.unknownSlot, inner, L.mapH * 0.6, 0, L.mapY)
+    StyleText(ui.unknown, L.titleSize, false, Style.Title)
+    SetWrap(ui.unknown, inner)
+    for _, d in ipairs(ui.dots) do d.slot:SetSize({ X = L.dot, Y = L.dot }) end
+    local thick = math.max(2, math.floor(L.cursor / 10))
+    ui.cursorHSlot:SetSize({ X = L.cursor, Y = thick })
+    ui.cursorVSlot:SetSize({ X = thick, Y = L.cursor })
+    ui.markerSlot:SetSize({ X = L.marker, Y = L.marker })
+    SetBox(ui.titleSlot, L.mapW, L.headerH, 0, L.titleY)
+    StyleText(ui.title, L.titleSize, true, Style.Title)
+    SetBox(ui.statusSlot, L.mapW, L.footerH, 0, L.footerY)
+    StyleText(ui.status, L.textSize, false, Style.Text)
+    SetWrap(ui.status, L.mapW)
 end
 
 local MAX_DOTS = 8
@@ -306,72 +427,73 @@ local function BuildOverlay()
     local tree = widget.WidgetTree
     if not Valid(tree) then return nil, "host widget has no WidgetTree" end
 
-    local W, H = MapSize()
     local ui = {}
     ui.root = NewWidget("/Script/UMG.CanvasPanel", tree)
     tree.RootWidget = ui.root
 
+    -- Dim the game behind the map.
     ui.bg = NewWidget("/Script/UMG.Image", tree)
     ui.bg:SetColorAndOpacity({ R = 0, G = 0, B = 0, A = Config.BackgroundOpacity })
     local s = ui.root:AddChildToCanvas(ui.bg)
     s:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
     s:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
 
-    -- Frame shown behind the map (and alone when the map is still unknown).
-    ui.frame = NewWidget("/Script/UMG.Image", tree)
-    ui.frame:SetColorAndOpacity({ R = 0.05, G = 0.05, B = 0.06, A = 0.92 })
-    s = Place(ui.root, ui.frame, 1, 0.5, 0.5)
-    s:SetSize({ X = W + 12, Y = H + 12 })
-    s:SetPosition({ X = 0, Y = 0 })
+    -- PDA-style bezel, green screen rim (also the "unknown map" background)
+    -- and a thin rule under the header.
+    ui.panel = NewWidget("/Script/UMG.Image", tree)
+    ui.panel:SetColorAndOpacity(Style.Bezel)
+    ui.panelSlot = Place(ui.root, ui.panel, 1)
+    ui.screen = NewWidget("/Script/UMG.Image", tree)
+    ui.screen:SetColorAndOpacity(Style.Screen)
+    ui.screenSlot = Place(ui.root, ui.screen, 2)
+    ui.rule = NewWidget("/Script/UMG.Image", tree)
+    ui.rule:SetColorAndOpacity(Style.Rule)
+    ui.ruleSlot = Place(ui.root, ui.rule, 2)
 
     ui.map = NewWidget("/Script/UMG.Image", tree)
-    s = Place(ui.root, ui.map, 2, 0.5, 0.5)
-    s:SetSize({ X = W, Y = H })
-    s:SetPosition({ X = 0, Y = 0 })
+    ui.mapSlot = Place(ui.root, ui.map, 3)
 
     ui.unknown = NewWidget("/Script/UMG.TextBlock", tree)
-    s = Place(ui.root, ui.unknown, 3, 0.5, 0.5)
-    s:SetAutoSize(true)
-    s:SetPosition({ X = 0, Y = 0 })
-    pcall(function() ui.unknown:SetJustification(1) end)
+    ui.unknownSlot = Place(ui.root, ui.unknown, 4)
 
     ui.dots = {}
     for i = 1, MAX_DOTS do
         local d = NewWidget("/Script/UMG.Image", tree)
         d:SetColorAndOpacity({ R = 0.1, G = 0.9, B = 1.0, A = 1 })
-        ui.dots[i] = { w = d, slot = Place(ui.root, d, 4, 0.5, 0.5) }
-        ui.dots[i].slot:SetSize({ X = 10, Y = 10 })
+        ui.dots[i] = { w = d, slot = Place(ui.root, d, 5) }
     end
 
     ui.cursorH = NewWidget("/Script/UMG.Image", tree)
     ui.cursorV = NewWidget("/Script/UMG.Image", tree)
     for _, c in ipairs({ ui.cursorH, ui.cursorV }) do c:SetColorAndOpacity({ R = 1, G = 0.9, B = 0, A = 1 }) end
-    ui.cursorHSlot = Place(ui.root, ui.cursorH, 5, 0.5, 0.5)
-    ui.cursorHSlot:SetSize({ X = 28, Y = 3 })
-    ui.cursorVSlot = Place(ui.root, ui.cursorV, 5, 0.5, 0.5)
-    ui.cursorVSlot:SetSize({ X = 3, Y = 28 })
+    ui.cursorHSlot = Place(ui.root, ui.cursorH, 6)
+    ui.cursorVSlot = Place(ui.root, ui.cursorV, 6)
 
     ui.marker = NewWidget("/Script/UMG.Image", tree)
     local arrow = FindOrLoad(Config.MarkerTexture)
     if arrow then ui.marker:SetBrushFromTexture(arrow, false) end
     ui.marker:SetColorAndOpacity(Config.MarkerColor)
-    ui.markerSlot = Place(ui.root, ui.marker, 6, 0.5, 0.5)
-    ui.markerSlot:SetSize({ X = Config.MarkerSize, Y = Config.MarkerSize })
+    ui.markerSlot = Place(ui.root, ui.marker, 7)
 
     ui.title = NewWidget("/Script/UMG.TextBlock", tree)
-    s = Place(ui.root, ui.title, 7, 0.5, 0.5, 0.5, 1.0)
-    s:SetAutoSize(true)
-    s:SetPosition({ X = 0, Y = -H / 2 - 14 })
+    ui.titleSlot = Place(ui.root, ui.title, 8)
 
     ui.status = NewWidget("/Script/UMG.TextBlock", tree)
-    s = Place(ui.root, ui.status, 7, 0.5, 0.5, 0.5, 0.0)
-    s:SetAutoSize(true)
-    s:SetPosition({ X = 0, Y = H / 2 + 14 })
-    pcall(function() ui.status:SetJustification(1) end)
+    ui.statusSlot = Place(ui.root, ui.status, 8)
 
+    -- Nothing in the overlay takes input; the game keeps the mouse and keys.
     widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
     widget:AddToViewport(60)
     return widget, ui
+end
+
+-- Recompute the layout when the viewport size or DPI scale changed.
+local function UpdateLayout(force)
+    local vw, vh = ViewportSlateSize(GetLocalPC())
+    local L = State.layout
+    if not force and L and math.abs(L.vw - vw) < 0.5 and math.abs(L.vh - vh) < 0.5 then return end
+    State.layout = ComputeLayout(vw, vh)
+    if State.ui then ApplyLayout(State.ui, State.layout) end
 end
 
 local function EnsureOverlay()
@@ -388,6 +510,7 @@ local function EnsureOverlay()
         return false
     end
     State.widget, State.ui = w, uiOrErr
+    UpdateLayout(true)
     Log("overlay created")
     return true
 end
@@ -459,6 +582,10 @@ local function UpdateDots(ui, row)
     end
 end
 
+local KEY_LABELS = { PAGE_UP = "PgUp", PAGE_DOWN = "PgDn", HOME = "Home", END = "End", RETURN = "Enter",
+    DEL = "Del", INSERT = "Ins", ESCAPE = "Esc", SPACE = "Space", BACKSPACE = "Bksp" }
+local function KeyLabel(k) return KEY_LABELS[k] or k end
+
 local function ResetWorldState()
     if Valid(State.widget) then pcall(function() State.widget:RemoveFromParent() end) end
     State.widget, State.ui = nil, nil
@@ -466,6 +593,7 @@ local function ResetWorldState()
     State.owned, State.ownedKnown = {}, false
     State.calibrating = false
     State.tick = 0
+    State.layout = nil
     TexCache = {}
 end
 
@@ -481,6 +609,7 @@ local function Refresh()
     if State.widgetHidden then
         State.widgetHidden = false
         State.widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
+        UpdateLayout(false)
     end
     local ui = State.ui
     local pawn = GetPawn()
@@ -493,6 +622,7 @@ local function Refresh()
 
     State.tick = State.tick + 1
     if State.tick % 15 == 1 then
+        UpdateLayout(false)
         State.owned, State.ownedKnown = ReadOwnedMaps(pawn)
         DetectSector(pawn)
     end
@@ -533,26 +663,32 @@ local function Refresh()
     end
     UpdateDots(ui, revealed and row or nil)
 
-    local status
+    -- Two short lines: state, then key hints (wrapped/clipped to the map width).
+    local K = KeyLabel
+    local state, hints
     if State.calibrating then
         local n = row and UserPoints[row] and #UserPoints[row] or 0
         local fit = (t and n >= 2) and string.format(", fit error %.1f px", t.rms) or ""
-        status = string.format("CALIBRATION  -  arrows move the cursor (Shift fine, Ctrl coarse) to where you stand, "
-            .. "%s records (%d points%s), %s clears, %s exits",
-            Config.Keys.Record, n, fit, Config.Keys.ClearPoints, Config.Keys.Calibrate)
+        state = string.format("Calibration: %d points%s", n, fit)
+        hints = string.format("Arrows move cursor (Shift fine, Ctrl coarse)   %s record   %s clear   %s done",
+            K(Config.Keys.Record), K(Config.Keys.ClearPoints), K(Config.Keys.Calibrate))
         if row ~= State.detectedRow then
-            status = "CALIBRATION: you are not standing in this sector - press " .. Config.Keys.FollowMe .. " first"
+            state = "Calibration: you are not in this sector"
+            hints = string.format("%s go to your sector   %s done", K(Config.Keys.FollowMe), K(Config.Keys.Calibrate))
         end
-    elseif not State.ownedKnown and Config.RequireMapItem then
-        status = "Could not read found maps (see UE4SS.log)."
-    elseif revealed and not t then
-        status = "Map not calibrated yet - press " .. Config.Keys.Calibrate .. " to calibrate."
     else
-        local found = #OwnedRows()
-        status = string.format("%s%d of %d maps found   |   %s/%s browse   %s here   %s calibrate",
-            State.follow and "" or "[browsing]  ", found, #MapOrder,
-            Config.Keys.PrevMap, Config.Keys.NextMap, Config.Keys.FollowMe, Config.Keys.Calibrate)
+        if not State.ownedKnown and Config.RequireMapItem then
+            state = "Could not read found maps (see UE4SS.log)"
+        elseif revealed and not t then
+            state = "Map not calibrated yet"
+        else
+            state = string.format("%s%d of %d maps found", State.follow and "" or "Browsing  \u{2022}  ", #OwnedRows(), #MapOrder)
+        end
+        hints = string.format("%s/%s browse   %s here   %s calibrate   %s close",
+            K(Config.Keys.PrevMap), K(Config.Keys.NextMap), K(Config.Keys.FollowMe), K(Config.Keys.Calibrate),
+            K(Config.Keys.Toggle))
     end
+    local status = state .. "\n" .. hints
     SetText(ui.status, status)
 end
 

@@ -18,11 +18,15 @@ Config.Keys = {
 -- Abiotic_CharacterProgressionComponent_C.CurrentMaps (the Journal's map tab).
 Config.RequireMapItem = true
 
--- Overlay size in Slate units (UMG scales these with the game's DPI curve;
--- 1500 x 750 fits a 1080p reference screen). The game's map textures are 2:1.
-Config.MapWidth = 1500
+-- Overlay layout. The map keeps the textures' 2:1 aspect and is fitted to the
+-- viewport (in Slate units, so it follows the game's DPI scaling) inside a
+-- safe margin. SafeMargin is a fraction of the shorter screen side; MapScale
+-- (0.3 - 1.0) shrinks the map below the largest size that fits.
+Config.SafeMargin = 0.04
+Config.MapScale = 1.0
+Config.Font = "/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font.texgyreadventor_Font"
 Config.BackgroundOpacity = 0.55
-Config.MarkerSize = 34
+Config.MarkerSize = 34          -- largest marker size; it shrinks with the map
 Config.MarkerColor = { R = 1.0, G = 0.15, B = 0.1, A = 1.0 }
 
 -- How often the marker is refreshed while the map is open (milliseconds).
