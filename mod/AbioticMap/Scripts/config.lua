@@ -30,6 +30,7 @@ Config.DefaultView = "world"       -- "world" or "sector" (paper map)
 -- "all" = everything.
 Config.WorldMapReveal = "visited"
 Config.WorldMapSpan = 12000         -- initial zoom: world units (cm) across the map
+Config.MouseWheelZoom = true        -- wheel zooms the open map (flips paper maps); your hotbar slot is put back
 Config.WorldMapTram = true          -- draw tram tracks and stations near revealed areas
 
 -- Overlay layout. The map keeps the textures' 2:1 aspect and is fitted to the

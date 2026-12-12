@@ -1405,6 +1405,9 @@ local function WorldViewActive()
     return State.world
 end
 
+local WheelTick   -- mouse wheel on the map; defined with the actions below
+local Wheel = { hooked = {}, tries = 0, ticks = 0 }
+
 local function Refresh()
     State.refreshQueued = false
     if not State.visible then return end
@@ -1428,6 +1431,7 @@ local function Refresh()
         return
     end
 
+    if WheelTick then WheelTick(pawn) end
     State.tick = State.tick + 1
     if State.tick % 15 == 1 then
         UpdateLayout(false)
@@ -1819,6 +1823,7 @@ end
 ------------------------------------------------------------------------------
 local function SetVisible(on)
     State.visible = on
+    Wheel.ticks, Wheel.keep, Wheel.last = 0, nil, nil
     if on then
         ExecuteInGameThread(HidePlates)   -- the map covers the 3D view
         State.tick = 0
@@ -1865,6 +1870,70 @@ local function Browse(step)
     State.viewRow = rows[idx]
     State.overview = false
     QueueRefresh()
+end
+
+-- Mouse wheel on the open map. The game scrolls the hotbar with the wheel
+-- through the input actions NextHotbarItem (wheel down) and PreviousHotbarItem
+-- (wheel up) on the player blueprint. UE4SS key binds cannot see the wheel, so
+-- the mod hooks those two events: while the map is open a notch zooms (or
+-- flips paper maps) and the hotbar slot from before the scroll is put back.
+local PLAYER_BP = "/Game/Blueprints/Characters/Abiotic_PlayerCharacter.Abiotic_PlayerCharacter_C:"
+local HOTBAR_INDEX = "Index_5_6BDC7B3944A5DE0B319F9FA20720872F"   -- InventorySlotSelected_Struct.Index
+local WHEEL_HOLD = 20   -- refreshes (~0.7 s) to keep putting the slot back after the last notch
+local function HotbarIndex(pawn)
+    local ok, i = pcall(function() return pawn.CurrentHotbarSlotSelected[HOTBAR_INDEX] end)
+    if ok and type(i) == "number" then return i end
+    return nil
+end
+
+local function RestoreHotbar(pawn)
+    local keep = Wheel.keep
+    if not keep or not pawn then return end
+    local i = HotbarIndex(pawn)
+    if i == nil or i == keep then return end
+    local ok, err = pcall(function() pawn:Client_ForceHotbarSelection(keep) end)
+    if not ok and not Wheel.warned then
+        Wheel.warned = true
+        Log("mouse wheel: could not restore hotbar slot %d: %s", keep, tostring(err))
+    end
+end
+
+local function OnWheel(step)
+    return function()
+        if not State.visible or Config.MouseWheelZoom == false then return end
+        local pawn = GetPawn()
+        if not pawn then return end
+        -- the slot from before this burst of notches (a hook may run after the change)
+        Wheel.keep = Wheel.keep or Wheel.last or HotbarIndex(pawn)
+        Wheel.ticks = WHEEL_HOLD
+        Browse(step)
+        ExecuteInGameThread(function() pcall(RestoreHotbar, GetPawn()) end)
+    end
+end
+
+-- Called from Refresh (game thread) while the map is open.
+WheelTick = function(pawn)
+    if Config.MouseWheelZoom == false then return end
+    local events = { { "InpActEvt_PreviousHotbarItem_K2Node_InputActionEvent_8", -1 },
+                     { "InpActEvt_NextHotbarItem_K2Node_InputActionEvent_7", 1 } }
+    if Wheel.tries < 3 and not (Wheel.hooked[1] and Wheel.hooked[2]) then
+        Wheel.tries = Wheel.tries + 1   -- the class is loaded once a player exists
+        for n, ev in ipairs(events) do
+            if not Wheel.hooked[n] then
+                local ok, err = pcall(RegisterHook, PLAYER_BP .. ev[1], OnWheel(ev[2]))
+                Wheel.hooked[n] = ok
+                if not ok then Log("mouse wheel: cannot hook %s: %s", ev[1], tostring(err)) end
+            end
+        end
+        if Wheel.hooked[1] and Wheel.hooked[2] then Log("mouse wheel: hooked hotbar scroll events") end
+    end
+    if Wheel.ticks > 0 then
+        Wheel.ticks = Wheel.ticks - 1
+        RestoreHotbar(pawn)
+        if Wheel.ticks == 0 then Wheel.keep = nil end
+    else
+        Wheel.last = HotbarIndex(pawn)
+    end
 end
 
 local function FollowMe()

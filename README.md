@@ -56,14 +56,16 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | Key | When | Action |
 |---|---|---|
 | `M` | any time | show / hide the map |
-| `Page Up` / `Page Down` | facility map | zoom in / out |
+| `Page Up` / `Page Down`, mouse wheel | facility map | zoom in / out |
 | arrows (Shift = small, Ctrl = large steps) | facility map | pan |
 | `Home` | facility map | centre on yourself again |
 | `O` | map open | facility map ↔ paper map of your sector |
-| `Page Down` / `Page Up` | paper map | browse the maps you have found |
+| `Page Down` / `Page Up`, mouse wheel | paper map | browse the maps you have found |
 | `Home` | paper map | go back to the map of the sector you are in |
 | `F8` | map open | calibration mode on / off |
 | `F7` | any time | other players' nameplates on / off |
+
+The mouse wheel normally switches your hotbar slot. While the map is open, the mod puts your slot back after each scroll. The item may flicker for a moment. With the map closed, the wheel works as usual. `Config.MouseWheelZoom = false` leaves the wheel to the game.
 | arrows (Shift = 1 px, Ctrl = 40 px, plain = 8 px) | calibration | move the yellow cursor |
 | `Enter` | calibration | record "I am standing at the cursor" |
 | `Del` | calibration | delete this map's points |

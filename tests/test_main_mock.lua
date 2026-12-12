@@ -112,6 +112,11 @@ local pawn = MockObj("Abiotic_PlayerCharacter_C /Game/Maps/Facility.Facility:Per
     GetComponentByClass = function() return progression end,
     CharacterMovement = { CurrentFloor = { HitResult = { Component = { Get = function() return floorComp end } } } },
     PlayerState = PlayerStateMock("Me"),
+    CurrentHotbarSlotSelected = { Index_5_6BDC7B3944A5DE0B319F9FA20720872F = 2 },
+    Client_ForceHotbarSelection = function(s, i)
+        record(s.__name, "Client_ForceHotbarSelection", i)
+        s.CurrentHotbarSlotSelected.Index_5_6BDC7B3944A5DE0B319F9FA20720872F = i
+    end,
 })
 pawn.CharacterEquipSlotInventory = MockObj("EquipInv", { CurrentInventory = { ForEach = function(_, fn)
     for i, r in ipairs(World.selfEquip) do
@@ -232,6 +237,11 @@ RegisterKeyBind = function(k, a, b)
     local id = k .. (mods and ("+" .. table.concat(mods, "+")) or "")
     assert(not binds[id], "duplicate keybind " .. id)
     binds[id] = fn
+end
+local hooks = {}
+RegisterHook = function(name, fn)
+    assert(not hooks[name], "hooked twice: " .. name)
+    hooks[name] = fn
 end
 LoopAsync = function(ms, fn) loops[#loops + 1] = fn end
 ExecuteInGameThread = function(fn) gameQueue[#gameQueue + 1] = fn end
@@ -783,6 +793,31 @@ do
     press("KEY_HOME"); frame()
     assert(math.abs(pos1().X) < 1e-6, "recentred")
 
+    -- Mouse wheel: the game's hotbar scroll events zoom; the slot is put back
+    local BP = "/Game/Blueprints/Characters/Abiotic_PlayerCharacter.Abiotic_PlayerCharacter_C:"
+    local up = hooks[BP .. "InpActEvt_PreviousHotbarItem_K2Node_InputActionEvent_8"]
+    local down = hooks[BP .. "InpActEvt_NextHotbarItem_K2Node_InputActionEvent_7"]
+    assert(up and down, "hotbar scroll events hooked")
+    local IDX = "Index_5_6BDC7B3944A5DE0B319F9FA20720872F"
+    local function scroll(hook, newIndex, hookFirst)   -- the game moves the slot; hooks may see it before or after
+        if hookFirst then hook(pawn) end
+        pawn.CurrentHotbarSlotSelected[IDX] = newIndex
+        if not hookFirst then hook(pawn) end
+        flush()
+    end
+    scroll(up, 1, true)
+    assert(math.abs(size1() - s0 * 1.5) < 1e-6, "wheel up zooms in")
+    assert(pawn.CurrentHotbarSlotSelected[IDX] == 2, "hotbar slot put back")
+    scroll(down, 3, false); frames(2)
+    assert(math.abs(size1() - s0) < 1e-6, "wheel down zooms out")
+    assert(pawn.CurrentHotbarSlotSelected[IDX] == 2, "slot put back when the hook runs after the change")
+    pawn.CurrentHotbarSlotSelected[IDX] = 4; frames(3)   -- the game finishes a late change
+    assert(pawn.CurrentHotbarSlotSelected[IDX] == 2, "late change undone during the hold")
+    frames(25)
+    pawn.CurrentHotbarSlotSelected[IDX] = 5; frames(2)   -- number key long after the scroll
+    assert(pawn.CurrentHotbarSlotSelected[IDX] == 5, "slot changes are kept once the hold ends")
+    pawn.CurrentHotbarSlotSelected[IDX] = 2; frames(2)
+
     -- Walking into the Lab reveals it and remembers the visit
     World.level, World.loc = "Facility_Lab", { X = -1000, Y = -4000, Z = -1800 }
     frames(15)
@@ -830,6 +865,10 @@ do
     press("KEY_O"); frame()
     assert(visible(clip) and lastText(ctitle) == "Facility map", "back to the facility map")
     press("KEY_M"); frame()
+    -- with the map closed the wheel is the game's again
+    local hk = hooks["/Game/Blueprints/Characters/Abiotic_PlayerCharacter.Abiotic_PlayerCharacter_C:InpActEvt_NextHotbarItem_K2Node_InputActionEvent_7"]
+    hk(pawn); pawn.CurrentHotbarSlotSelected.Index_5_6BDC7B3944A5DE0B319F9FA20720872F = 3; flush(); frames(3)
+    assert(pawn.CurrentHotbarSlotSelected.Index_5_6BDC7B3944A5DE0B319F9FA20720872F == 3, "closed map: hotbar scrolls")
 end
 
 -- No refresh errors were logged

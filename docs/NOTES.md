@@ -88,6 +88,17 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - A few stations are off the drawn lines, for example the lift stations and one in the Labs.
 - **Limits:** multi-storey levels are flattened into one image. Splitting levels into height bands would fix that if it looks confusing.
 
+## Mouse wheel
+
+UE4SS key binds cannot see the wheel. The game's input config (in `pakchunk0-Windows.pak`) binds `MouseScrollDown` to the action `NextHotbarItem` and `MouseScrollUp` to `PreviousHotbarItem`. `Abiotic_PlayerCharacter_C` handles them as `InpActEvt_NextHotbarItem_K2Node_InputActionEvent_7` and `InpActEvt_PreviousHotbarItem_K2Node_InputActionEvent_8`.
+
+- The mod hooks both events with `RegisterHook`. This happens on the first refresh with a pawn, since the blueprint class is loaded by then. While the map is open, a notch zooms the facility map, or flips paper maps.
+- The selected slot is `CurrentHotbarSlotSelected` (`InventorySlotSelected_Struct`: `Inventory_2_B69CD60741EFD551F09ED5AFF44B1E46`, `Index_5_6BDC7B3944A5DE0B319F9FA20720872F`).
+- The index from before the scroll is put back with `Client_ForceHotbarSelection(Index)`. This is a client RPC, so it runs locally on the owning client and on a host. It is called straight after the event and then on each refresh for about 0.7 s, in case the game changes the slot late.
+- The index is also noted every refresh while the map is open, so it is right even if the hook runs after the game's change.
+- Other candidates, if the force call does not stick: `RefreshSelectedHotbarSlot(Inventory, Index, JustRefreshCurrent, Sound, SkipEquip, Holster)` and `Request_UpdateCurrentHotbarItem(InventorySlotSelected_Struct)` (server).
+- How these signatures were read: the parameter list of a cooked blueprint `Function` export starts at byte 18 (count, then `FProperty` records). There is a scratch parser; `ue_unversioned.py` does not read functions.
+
 ## Overview (fallback when the facility map is missing)
 
 - Each calibrated sector's texture rectangle is mapped back to the world with `Calib.TexToWorld`, the inverse of the similarity. World points are rotated into the orientation of the first calibrated map in `Config.Maps` order, so that map's image is drawn unrotated. The bounding box of all sectors is then fitted, with proportions kept, into the same screen area as the single map. Every other sector image is rotated by `ref.angle - t.angle` and scaled by its own world size.
@@ -139,7 +150,8 @@ IoU is limited by parts drawn on a map that live in another level, and by level 
 4. `CharacterMovement.CurrentFloor.HitResult.Component` is readable from Lua. If not, the fallback line trace is used.
 5. Whether `M` clashes with a game binding.
 6. Facility map: `ImportFileAsTexture2D` accepts the Proton path (Z:\… style via backslashes), `SetClipping` clips child images, and the imported textures are not garbage collected while referenced only from Lua. Look for `facility map: loaded` / `could not load` in the log.
-7. Whether the sector names match the real streaming levels at every location, for example stairwells or elevators owned by the persistent level.
+7. Mouse wheel: whether `RegisterHook` fires on the blueprint input events, and whether `Client_ForceHotbarSelection` puts the slot back cleanly, without an equip animation loop or a desync on clients. Look for `mouse wheel: hooked` and `could not restore` in the log.
+8. Whether the sector names match the real streaming levels at every location, for example stairwells or elevators owned by the persistent level.
 
 ## In-game test checklist
 
@@ -148,6 +160,8 @@ Do these after `./install.sh` and setting the launch option:
 1. Start the game. `…/Win64/ue4ss/UE4SS.log` exists and contains `[AbioticMap] loaded: …`.
 2. Load a world and press `Ctrl+F9`. The log shows the pawn, location, floor/level, detected row, progression component and the `CurrentMaps` contents. **Send this log section back.**
 3. Press `M`. The log shows `overlay created` and `facility map: loaded …`. The facility map appears centred on you with the area you stand in drawn. `Page Up`/`Page Down` zoom, the arrows pan, and `Home` recentres. Walk into a new area and it appears.
+   - Scroll the mouse wheel: the map zooms and the held item stays the same (at most a brief flicker). Close the map and scroll: the hotbar changes as usual.
+   - Tram lines (amber) and stations (white diamonds) show near the areas on the map.
    - Press `O`: the paper map shows "You have not found the map of this sector yet" (fog) or the sector map, with the title and status text.
 4. Pick up a paper map. The overlay reveals that sector within about half a second.
 5. Check that the arrow sits where you stand on each found map (automatic calibration). Record one F8 point where it is off, and calibrate The Residences (README → Calibration).
