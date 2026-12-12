@@ -32,7 +32,15 @@ No launch options are needed on Windows.
 
 The game runs through Proton. UE4SS works there too, but Proton must be told to load its `dwmapi.dll`.
 
-**Option A: the install script** (small zip, or a clone of this repo). It needs `curl`, `unzip` and `sha256sum`.
+**Option A: the install script** (small zip, or a clone of this repo). It needs `curl`, `unzip` and `sha256sum`. Most systems have them already. If not:
+
+```bash
+sudo pacman -S --needed curl unzip coreutils    # Arch, Manjaro
+sudo apt install curl unzip coreutils           # Debian, Ubuntu, Mint
+sudo dnf install curl unzip coreutils           # Fedora
+```
+
+On the Steam Deck the system is read-only, so `pacman` doesn't work without extra steps. Use option B instead.
 
 ```bash
 ./install.sh --dry-run   # shows every file it would copy, changes nothing

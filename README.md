@@ -21,7 +21,13 @@ Windows has not been tested. Nine of the ten paper maps ship with a world→map 
 
 Players: [INSTALL.md](INSTALL.md) covers Windows, Linux and release zips. This section describes the script in detail.
 
-Requirements: Steam, Abiotic Factor on Proton, `curl`, `unzip` and `sha256sum`.
+Requirements: Steam, Abiotic Factor on Proton, `curl`, `unzip` and `sha256sum` (part of coreutils, already installed on most systems). To install them:
+
+```bash
+sudo pacman -S --needed curl unzip coreutils    # Arch, Manjaro, SteamOS (desktop mode)
+sudo apt install curl unzip coreutils           # Debian, Ubuntu, Mint, Pop!_OS
+sudo dnf install curl unzip coreutils           # Fedora
+```
 
 ```bash
 ./install.sh --dry-run     # prints every file and command, changes nothing
@@ -55,6 +61,8 @@ If you already have launch options, put `WINEDLLOVERRIDES="dwmapi=n,b"` at the f
 ## Release zips
 
 `tools/make_release.sh` builds two zips for players in `dist/`. It publishes nothing; where to share them is up to you. See [INSTALL.md](INSTALL.md) for what each zip holds.
+
+It also needs `git` and `zip`: `sudo pacman -S --needed git zip` (Arch), `sudo apt install git zip` (Debian), or `sudo dnf install git zip` (Fedora).
 
 - `AbioticMap-<date>-<commit>.zip` holds the mod, `install.sh` and `INSTALL.md`.
 - `AbioticMap-<date>-<commit>-full.zip` adds `Win64/`: UE4SS v3.0.1-553-gc68f4f7, set up by running `install.sh` against an empty folder, with the mod inside. UE4SS is MIT licensed; its `LICENSE` is included.
