@@ -28,7 +28,7 @@ Already using UE4SS? Copy `mod/AbioticMap` from the small zip into `Win64\ue4ss\
 
 Played in game on Linux (Steam with Proton). Proton runs the game's Windows build with the Windows UE4SS, so the mod runs the same code on Windows; only the install steps differ, and those have not been tried on Windows yet. If something does not work there, please open an issue with `UE4SS.log` (press `Ctrl+F9` in game first).
 
-Unit-tested but not yet tried in game: mouse-wheel zoom, connecting areas, button and keypad markers, grey opened keypads, the Employee Locator rule, the legend and the key help box.
+Unit-tested but not yet tried in game: mouse-wheel zoom, connecting areas, button and keypad markers, grey opened keypads, the Employee Locator rule, the legend, the key help box, closing with Esc and waypoints in the 3D view.
 
 ## Linux install script in detail
 
