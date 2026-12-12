@@ -31,6 +31,13 @@ do
 }]])
     f:close()
 end
+-- One tram line from Office 1 (u -1000..1000) to the Lab (u 3000..5000), a
+-- station in the Lab.
+do
+    local f = assert(io.open(scripts .. "/tramlines.lua", "w"))
+    f:write([[return { lines = { { 0, 0, 2000, 0, 4000, 500 } }, stations = { { 4000, 500 } } }]])
+    f:close()
+end
 package.path = scripts .. "/?.lua;" .. package.path
 
 ------------------------------------------------------------------------------
@@ -751,6 +758,13 @@ do
     assert(not visible(imgs[3]), "lab not visited: hidden")
     assert(visible(labels[1]) and lastText(labels[1]):find("Office"), "office1 label")
     assert(not visible(labels[2]), "office2 map not found: no label")
+    local seg1, seg2, station = created[ci + 6], created[ci + 7], created[ci + 8]
+    assert(visible(seg1), "track next to office1 shown")
+    assert(not visible(seg2) and not visible(station), "track and station in the unvisited lab hidden")
+    assert(lastCall(seg1.__name, "SetRenderTransformAngle").args[1] == 0, "horizontal track")
+    local a2 = lastCall(seg2.__name, "SetRenderTransformAngle").args[1]
+    assert(math.abs(a2 - math.deg(math.atan(500, 2000))) < 1e-6, "sloped track angle " .. a2)
+    assert(lastCall(station.__name, "SetRenderTransformAngle").args[1] == 45, "station diamond")
     local mapW = slotCall(clip, "SetSize").X
     local function size1() return slotCall(imgs[1], "SetSize").X end
     -- span clamps to the layers' extent: max(6000, 2 * 2000) * 1.05
@@ -779,6 +793,21 @@ do
     local f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
     local txt = f:read("a"); f:close()
     assert(txt:find("Facility_Lab", 1, true), "visit saved")
+    assert(visible(seg2), "lab track shown after the visit")
+    assert(visible(station), "lab station shown after the visit: mapH " .. slotCall(clip, "SetSize").Y)
+    do
+        local mw = slotCall(clip, "SetSize").X
+        local th = math.max(2, math.min(4, mw * 0.0025))
+        local k = mw / 6300
+        local sz = slotCall(seg1, "SetSize")
+        assert(math.abs(sz.X - (2000 * k + th)) < 1e-6 and math.abs(sz.Y - th) < 1e-6, "track strip size")
+        local p = slotCall(seg1, "SetPosition")   -- player at u 4000, v -1000 in the lab
+        assert(math.abs(p.X - (1000 - 4000) * k) < 1e-6 and math.abs(p.Y - 1000 * k) < 1e-6, "track strip position")
+    end
+    local Cfg = package.loaded["config"]
+    Cfg.WorldMapTram = false; frame()
+    assert(not visible(seg1) and not visible(station), "WorldMapTram = false hides the tram")
+    Cfg.WorldMapTram = true; frame()
     local st
     for i = #created, 1, -1 do
         local t = lastText(created[i])

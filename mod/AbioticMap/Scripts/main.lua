@@ -44,6 +44,10 @@ local WorldLayers = WorldMap.layers or {}
 local WorldMapDir = ModDir .. "/worldmap/"
 local VisitedPath = ModDir .. "/visited.lua"
 local Visited = LoadTableFile(VisitedPath)
+-- Tram tracks and stations (tools/tram_lines.py), drawn over the layers.
+local TramLines = LoadTableFile(ScriptDir .. "/tramlines.lua")
+local TRAM_COLOR = { R = 1, G = 0.72, B = 0.15, A = 0.9 }
+local TRAM_MARGIN = 1500   -- track this close to a revealed level's box is shown
 local function WorldOn() return Config.WorldMap ~= false and #WorldLayers > 0 end
 local UserPoints = LoadTableFile(UserCalibPath)
 local Transforms = {}
@@ -1222,6 +1226,31 @@ local function BuildWorld(ui)
         Show(tb, false)
         w.labels[i] = { tb = tb, slot = slot, row = lb.row, u = lb.u, v = lb.v }
     end
+    -- Tram: one tinted strip per track segment (its angle never changes) and a
+    -- small diamond per station. Each shows once a level near it is revealed.
+    w.tramSegs, w.tramStations = {}, {}
+    for _, line in ipairs(TramLines.lines or {}) do
+        for j = 1, #line - 3, 2 do
+            local u1, v1, u2, v2 = line[j], line[j + 1], line[j + 2], line[j + 3]
+            local img = NewWidget("/Script/UMG.Image", tree)
+            local slot = Place(w.clip, img, 500)
+            img:SetColorAndOpacity(TRAM_COLOR)
+            local _, _, _, ang = WV.Segment(u1, v1, u2, v2, 0, 0, 1)
+            img:SetRenderTransformAngle(ang)
+            Show(img, false)
+            w.tramSegs[#w.tramSegs + 1] = { img = img, slot = slot, u1 = u1, v1 = v1, u2 = u2, v2 = v2,
+                layers = WV.LayersAt(WorldLayers, WorldMap.uu, (u1 + u2) / 2, (v1 + v2) / 2, TRAM_MARGIN) }
+        end
+    end
+    for _, st in ipairs(TramLines.stations or {}) do
+        local img = NewWidget("/Script/UMG.Image", tree)
+        local slot = Place(w.clip, img, 501)
+        img:SetColorAndOpacity(Style.Lit)
+        img:SetRenderTransformAngle(45)
+        Show(img, false)
+        w.tramStations[#w.tramStations + 1] = { img = img, slot = slot, u = st[1], v = st[2],
+            layers = WV.LayersAt(WorldLayers, WorldMap.uu, st[1], st[2], TRAM_MARGIN) }
+    end
     ui.world = w
     local L = State.layout
     if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
@@ -1264,12 +1293,14 @@ local function RefreshWorld(ui, pawn)
 
     local arr = WV.Arrange(WorldLayers, uu, loc.Z, State.level)
     local shown = 0
+    local revealed = {}
     for i, l in ipairs(WorldLayers) do
+        revealed[i] = LayerRevealed(l)
         local lw = w.layers[i]
         local x, y, sw, sh = WV.LayerRect(l, uu, cu, cv, k)
         local a = arr[i].alpha
         local onScreen = math.abs(x) - sw / 2 < halfW and math.abs(y) - sh / 2 < halfH
-        local tex = (a > 0 and onScreen and LayerRevealed(l)) and WorldTexture(i) or nil
+        local tex = (a > 0 and onScreen and revealed[i]) and WorldTexture(i) or nil
         if tex then
             if not lw.lit then
                 lw.img:SetBrushFromTexture(tex, false)
@@ -1285,6 +1316,33 @@ local function RefreshWorld(ui, pawn)
             shown = shown + 1
         end
         Show(lw.img, tex ~= nil)
+    end
+
+    -- Tram tracks near revealed levels.
+    local tramOn = Config.WorldMapTram ~= false
+    local function near(layers)
+        for _, i in ipairs(layers) do if revealed[i] then return true end end
+        return false
+    end
+    local th = Clamp(L.mapW * 0.0025, 2, 4)
+    for _, sg in ipairs(w.tramSegs) do
+        local x, y, len = WV.Segment(sg.u1, sg.v1, sg.u2, sg.v2, cu, cv, k)
+        local on = tramOn and math.abs(x) - len / 2 < halfW and math.abs(y) - len / 2 < halfH and near(sg.layers)
+        if on then
+            sg.slot:SetSize({ X = len + th, Y = th })   -- + th closes the joints
+            sg.slot:SetPosition({ X = x, Y = y })
+        end
+        Show(sg.img, on)
+    end
+    local ds = Clamp(L.mapW * 0.007, 6, 10)
+    for _, st in ipairs(w.tramStations) do
+        local x, y = (st.u - cu) * k, (st.v - cv) * k
+        local on = tramOn and math.abs(x) < halfW and math.abs(y) < halfH and near(st.layers)
+        if on then
+            st.slot:SetSize({ X = ds, Y = ds })
+            st.slot:SetPosition({ X = x, Y = y })
+        end
+        Show(st.img, on)
     end
 
     -- Sector names at their centre (found sectors only).
@@ -1330,7 +1388,7 @@ local function RefreshWorld(ui, pawn)
 
     local K = KeyLabel
     local revealedCount = 0
-    for _, l in ipairs(WorldLayers) do if LayerRevealed(l) then revealedCount = revealedCount + 1 end end
+    for i in ipairs(WorldLayers) do if revealed[i] then revealedCount = revealedCount + 1 end end
     local state = string.format("%d of %d areas mapped  \u{2022}  %d of %d maps found  \u{2022}  %.0f m across",
         revealedCount, #WorldLayers, #OwnedRows(), #MapOrder, span / 100)
     if shownPlayers > 0 then

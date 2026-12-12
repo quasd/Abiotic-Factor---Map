@@ -79,6 +79,13 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - The layers sit in a canvas clipped with `SetClipping(1)` (ClipToBounds). Off-screen and unrevealed layers are not textured.
   - Opacity and order come from `worldview.lua` (`Arrange`).
 - **Visits:** while the map is closed, the detected level is checked about every 2 s and new levels are written to `visited.lua`.
+- **Tram:** `tools/tram_lines.py` reads `Facility.umap` (unversioned properties, via `tools/ue_unversioned.py`).
+  - Tracks: the SplineComponents of `TramSystem_Rail_C` actors. The blueprint makes them absolute: the template default `bAbsoluteLocation` is not stored in the instance, so the points are world space after the component's own location and rotation, not its attach parent's. An instance with an explicit `bAbsoluteLocation: False` is composed with its parent.
+  - Points are sampled as UE Hermite curves (arrive/leave tangents; linear and constant modes honoured), every 2 m. Then simplified with Douglas–Peucker at 1 m. Lift shafts (rails under 5 m across in plan) are dropped.
+  - Stations: the root components of `TramSystem_Station_C`. Stacked lift stops within 3 m are merged.
+  - In game: one tinted `Image` strip per segment, its angle fixed at build time, plus a 45°-turned square per station. Each piece shows when a layer whose box (grown by 15 m) contains it is revealed, or else the nearest layer.
+  - Spline meshes are not used: they add stray pieces.
+  - A few stations are off the drawn lines, for example the lift stations and one in the Labs.
 - **Limits:** multi-storey levels are flattened into one image. Splitting levels into height bands would fix that if it looks confusing.
 
 ## Overview (fallback when the facility map is missing)

@@ -67,6 +67,31 @@ function W.Arrange(layers, uu, pz, current, opts)
     return res
 end
 
+-- Screen strip for the world segment (u1,v1)-(u2,v2): centre offset, length
+-- and angle (degrees clockwise, as SetRenderTransformAngle takes it).
+function W.Segment(u1, v1, u2, v2, cu, cv, k)
+    local x1, y1 = (u1 - cu) * k, (v1 - cv) * k
+    local x2, y2 = (u2 - cu) * k, (v2 - cv) * k
+    local dx, dy = x2 - x1, y2 - y1
+    return (x1 + x2) / 2, (y1 + y2) / 2, math.sqrt(dx * dx + dy * dy), math.deg(math.atan(dy, dx))
+end
+
+-- Indices of the layers whose box, grown by margin, contains (u, v); the
+-- nearest layer if none does (track between two levels' boxes).
+function W.LayersAt(layers, uu, u, v, margin)
+    local hit, best, bestD = {}, nil, math.huge
+    for i, l in ipairs(layers) do
+        local a, b, c, d = W.Box(l, uu)
+        local du = math.max(a - u, 0, u - c)
+        local dv = math.max(b - v, 0, v - d)
+        if du <= margin and dv <= margin then hit[#hit + 1] = i end
+        local dist = du * du + dv * dv
+        if dist < bestD then best, bestD = i, dist end
+    end
+    if #hit == 0 and best then hit[1] = best end
+    return hit
+end
+
 -- Smallest and largest view span (world units across the map width).
 function W.SpanLimits(layers, uu)
     local u0, v0, u1, v1 = math.huge, math.huge, -math.huge, -math.huge

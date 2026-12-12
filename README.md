@@ -78,6 +78,7 @@ The facility map is one seamless plan of the facility, built offline from the le
   - `"found"`: found maps only.
   - `"all"`: everything.
 - **Stacked floors:** the level you are in is drawn on top. Levels at your height are nearly opaque. Others are faint. Levels directly above or below yours (such as the office floors) are hidden.
+- **Tram:** tram tracks are drawn as amber lines and stations as white diamonds, wherever they run near a revealed area. Tunnels between areas belong to the nearest one. `Config.WorldMapTram = false` hides them.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
 - `Config.WorldMap = false` turns the facility map off. `Config.DefaultView = "sector"` opens the paper map first.
 
@@ -131,6 +132,8 @@ tools/extract_maps.sh /path/to/retoc   # optional: extract DT + map textures to 
 ```
 
 Rebuilding the facility map needs the level mesh dumps (mesh, location and axes per level) in the scratch format `render_world_map.py` reads. Run `python3 tools/render_world_map.py --help` for the inputs; `--uu 20` is the shipped resolution (20 cm per pixel).
+
+The tram overlay (`Scripts/tramlines.lua`) comes from the persistent level and the game's usmap mappings: `python3 tools/tram_lines.py Mappings.usmap Facility.umap --lua mod/AbioticMap/Scripts/tramlines.lua`. Without `--lua`, it prints the raw sampled points as TSV.
 
 ## What still needs testing in game
 
