@@ -255,7 +255,26 @@ class Props:
             r.fstring(); r.fstring(); return r.fstring()
         if h == 11:
             self.pkg._fn(r); return r.fstring()
+        if h in (1, 2, 3):                          # Named / Ordered / Argument format
+            fmt = self.read_text(r)
+            args = {}
+            for k in range(r.i32()):
+                key = str(k) if h == 2 else r.fstring()
+                args[key] = self._format_arg(r)
+            for key, v in args.items():
+                fmt = fmt.replace('{%s}' % key, str(v))
+            return fmt
         raise ValueError('FText history %d' % h)
+
+    def _format_arg(self, r):
+        t = r.u8()
+        if t == 0: return r.i64()
+        if t == 1: return r.u64()
+        if t == 2: return r.f32()
+        if t == 3: return r.f64()
+        if t == 4: return self.read_text(r)
+        if t == 5: return r.s8()
+        raise ValueError('format argument type %d' % t)
 
     def read_value(self, r, ty, in_container=False):
         t = ty[0]

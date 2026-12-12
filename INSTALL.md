@@ -64,7 +64,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 | `F7` | other players' nameplates on / off |
 
 - **What the map shows:** areas you have walked through, and every sector whose paper map you have picked up.
-- **Also marked:** tram lines, weather stop buttons (radiation leak, fog), and vehicle and cart recall stations.
+- **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey).
 - **Settings:** the file `ue4ss/Mods/AbioticMap/Scripts/config.lua`. Each setting has a comment.
 
 ## Updating

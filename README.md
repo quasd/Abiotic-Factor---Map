@@ -4,7 +4,7 @@ An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod. **Players: see [
 
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
-- **Also drawn:** tram lines and stations, weather stop buttons, and vehicle and cart recall stations.
+- **Also drawn:** tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them.
 - **O** switches to the game's own paper map of the sector you are in.
 - **Other players** are shown on the map and as nameplates.
 - **Images:** the facility map layers are rendered from the game's level geometry. Everything else uses the game's own map textures and icons. The mod ships no third-party images.
@@ -13,7 +13,7 @@ Status: played in game on Linux (Proton). These newer features are unit-tested b
 
 - mouse-wheel zoom;
 - connecting areas;
-- button markers.
+- button and keypad markers.
 
 Windows has not been tested. Nine of the ten paper maps ship with a world→map calibration fitted from the game's level data. The Residences need a short calibration in game (see below).
 
@@ -104,7 +104,8 @@ The facility map is one seamless plan of the facility, built offline from the le
 - **Buttons:** useful buttons show as small squares in revealed areas:
   - blue: the two weather stop buttons. "Ends Radiation leak" is in MF West (crane room); "Ends Fog" is in Office 3. Their names are always shown.
   - green: the 10 vehicle recall stations and the cart recall button. Their names show when you zoom in (`Config.WorldMapButtonLabelSpan`).
-  - `Config.WorldMapButtons = false` hides them. Tram call buttons are not marked; they are at the tram stations.
+  - orange: keypads (84, one marker per door). The name gives the clearance class and the item that opens it without the code: "Class 3 (Hacker T3)". Class 1 opens with the plain Keypad Hacker; Class 6 needs the Gatekey. The names show when you zoom in. `Config.WorldMapKeypads = false` hides keypads.
+  - `Config.WorldMapButtons = false` hides the other buttons. Tram call buttons are not marked; they are at the tram stations.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
 - `Config.WorldMap = false` turns the facility map off. `Config.DefaultView = "sector"` opens the paper map first.
 
@@ -161,7 +162,7 @@ Rebuilding the facility map needs the level mesh dumps (mesh, location and axes 
 
 The tram overlay (`Scripts/tramlines.lua`) comes from the persistent level and the game's usmap mappings: `python3 tools/tram_lines.py Mappings.usmap Facility.umap --lua mod/AbioticMap/Scripts/tramlines.lua`. Without `--lua`, it prints the raw sampled points as TSV.
 
-The button markers (`Scripts/buttons.lua`) come from the streamed levels: `python3 tools/map_buttons.py Mappings.usmap <Maps folder> levels.tsv --lua mod/AbioticMap/Scripts/buttons.lua`. It finds `Button_WeatherEnd_C`, `VehicleRecallStation_C` and `CartRecallButton_C`, moves them by each level's transform and names the weather event from the level's `DT_WeatherEvents` row.
+The button markers (`Scripts/buttons.lua`) come from the streamed levels: `python3 tools/map_buttons.py Mappings.usmap <Maps folder> levels.tsv --bp <Content/Blueprints folder> --lua mod/AbioticMap/Scripts/buttons.lua`. It finds `Button_WeatherEnd_C`, `VehicleRecallStation_C`, `CartRecallButton_C` and `Button_Keypad_C`, and moves them by each level's transform. It names the weather event from the level's `DT_WeatherEvents` row. For keypads it needs `--bp`, the extracted `Meta/AbioticActor`, `Environment/Switches/Button_Generic` and `Button_Keypad` blueprints: their property lists (`tools/bp_schema.py`) decode the keypad's `KeypadSecurityLevel`.
 
 ## What still needs testing in game
 

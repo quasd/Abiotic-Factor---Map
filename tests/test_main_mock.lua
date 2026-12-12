@@ -41,14 +41,16 @@ do
     f:write([[return { lines = { { 0, 0, 2000, 0, 4000, 500 } }, stations = { { 4000, 500 } } }]])
     f:close()
 end
--- Buttons: a vehicle recall in Office 1, a weather stop in the Lab and a cart
--- recall in the persistent part on its own.
+-- Buttons: a vehicle recall in Office 1, a weather stop in the Lab, a cart
+-- recall in the persistent part on its own and two keypads in Office 1.
 do
     local f = assert(io.open(scripts .. "/buttons.lua", "w"))
     f:write([[return {
     { u = 100, v = 100, z = 100, kind = "vehicle", level = "Facility_Office1" },
     { u = 4100, v = -900, z = -1800, kind = "weather", level = "Facility_Lab", weather = "RadLeak" },
     { u = 3100, v = 1050, z = 100, kind = "cart", level = "Facility" },
+    { u = -100, v = 100, z = 100, kind = "keypad", level = "Facility_Office1", class = 3 },
+    { u = -200, v = 100, z = 100, kind = "keypad", level = "Facility_Office1", class = 6 },
 }]])
     f:close()
 end
@@ -799,6 +801,13 @@ do
     assert(not visible(wxBtn) and not visible(wxTxt), "weather button in the unvisited lab hidden")
     assert(lastText(wxTxt) == "Ends Radiation leak", "weather label: " .. tostring(lastText(wxTxt)))
     assert(not visible(cartBtn), "cart recall in the unvisited part hidden")
+    local kpBtn, kpTxt, gkTxt = created[ci + 17], created[ci + 18], created[ci + 20]
+    assert(visible(kpBtn) and visible(kpTxt), "keypad in the found office1 shown")
+    assert(lastText(kpTxt) == "Class 3 (Hacker T3)", "keypad label: " .. tostring(lastText(kpTxt)))
+    assert(lastText(gkTxt) == "Class 6 (Gatekey)", "class 6 label: " .. tostring(lastText(gkTxt)))
+    package.loaded["config"].WorldMapKeypads = false; frame()
+    assert(not visible(kpBtn) and not visible(kpTxt) and visible(vehBtn), "WorldMapKeypads = false hides only keypads")
+    package.loaded["config"].WorldMapKeypads = true; frame()
     local Cb = package.loaded["config"]
     Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: recall names hidden
     assert(visible(vehBtn) and not visible(vehTxt), "recall label hidden when zoomed out")

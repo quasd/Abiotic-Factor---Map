@@ -54,6 +54,7 @@ local BUTTON_COLOR = {
     weather = { R = 0.35, G = 0.85, B = 1, A = 1 },
     vehicle = { R = 0.75, G = 0.95, B = 0.45, A = 1 },
     cart = { R = 0.75, G = 0.95, B = 0.45, A = 1 },
+    keypad = { R = 1, G = 0.45, B = 0.3, A = 1 },
 }
 local WEATHER_NAMES = { RadLeak = "Radiation leak", Fog = "Fog", Blackout = "Blackout",
     ColdSnap = "Cold snap", Spores = "Spores", BlackFog = "Black fog" }
@@ -61,7 +62,17 @@ local function ButtonLabel(b)
     if b.kind == "weather" then
         return "Ends " .. (WEATHER_NAMES[b.weather] or b.weather or "weather")
     end
+    if b.kind == "keypad" then
+        -- opens with its code, or a Keypad Hacker of its class (class 6: the Gatekey)
+        local c = b.class or 1
+        local item = c >= 6 and "Gatekey" or (c == 1 and "Hacker" or ("Hacker T" .. c))
+        return string.format("Class %d (%s)", c, item)
+    end
     return b.kind == "cart" and "Cart recall" or "Vehicle recall"
+end
+local function ButtonKindOn(kind)
+    if kind == "keypad" then return Config.WorldMapKeypads ~= false end
+    return Config.WorldMapButtons ~= false
 end
 local function WorldOn() return Config.WorldMap ~= false and #WorldLayers > 0 end
 local UserPoints = LoadTableFile(UserCalibPath)
@@ -1395,12 +1406,11 @@ local function RefreshWorld(ui, pawn)
 
     -- Buttons in revealed levels.
     local size = math.floor(Clamp(L.textSize, 8, 13))
-    local btnOn = Config.WorldMapButtons ~= false
     local bs = Clamp(L.mapW * 0.008, 7, 11)
     local bsize = math.max(size - 2, 8)
     for _, bt in ipairs(w.buttons) do
         local x, y = (bt.b.u - cu) * k, (bt.b.v - cv) * k
-        local on = btnOn and math.abs(x) < halfW and math.abs(y) < halfH and near(bt.layers)
+        local on = ButtonKindOn(bt.b.kind) and math.abs(x) < halfW and math.abs(y) < halfH and near(bt.layers)
         if on then
             bt.slot:SetSize({ X = bs, Y = bs })
             bt.slot:SetPosition({ X = x, Y = y })
