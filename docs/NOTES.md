@@ -129,7 +129,7 @@ Do these after `./install.sh` and setting the launch option:
 5. Check that the arrow sits where you stand on each found map (automatic calibration). Record one F8 point where it is off, and calibrate The Residences (README → Calibration).
 6. `Page Up`/`Page Down` cycles only through maps you have found. `Home` returns to the current sector.
 7. Join a multiplayer game as a client and repeat steps 3–5.
-   - With a Friend Finder or Employee Locator on both players, the other player's name appears next to their arrow and above their head. The log says which projection method is in use.
+   - With an Employee Locator (trinket) or Employee Locator Watch on both players, the other player's name appears next to their arrow and above their head. The log says which projection method is in use.
    - The nameplate fades with distance, disappears when you turn away, and fades when a wall is in between.
    - `F7` toggles nameplates.
 8. Send back `…/ue4ss/Mods/AbioticMap/calibration_user.lua` and any `[AbioticMap]` errors from the log.

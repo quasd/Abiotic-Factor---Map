@@ -278,7 +278,7 @@ end
 ------------------------------------------------------------------------------
 -- The game has no pager item: every GATE employee carries a pager, and two
 -- items detect them ("detects the pagers of nearby GATE employees"): the
--- Friend Finder trinket and the Employee Locator wristwatch. Config.PagerItems
+-- Employee Locator trinket (row trinket_friendfinder) and the Employee Locator Watch. Config.PagerItems
 -- lists the item rows that count as "having a pager".
 local PagerSet = {}
 for _, r in ipairs(Config.PagerItems or {}) do PagerSet[r:lower()] = true end

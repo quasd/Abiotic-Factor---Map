@@ -40,7 +40,7 @@ Config.OtherPlayerColor = { R = 0.25, G = 1.0, B = 0.55, A = 1.0 }
 -- "self" = only you, "off" = always show other players.
 Config.RequirePager = "both"
 -- The game has no "pager" item itself (all GATE staff carry one); these items
--- detect pagers: the Friend Finder trinket and the Employee Locator watch.
+-- detect pagers: the Employee Locator trinket (row trinket_friendfinder) and the Employee Locator Watch.
 Config.PagerItems = { "trinket_friendfinder", "watch_employeelocator" }
 -- Inventories searched for a pager item (properties of Abiotic_PlayerCharacter_C).
 Config.PagerInventories = { "CharacterEquipSlotInventory", "CharacterHotbarInventory", "CharacterInventory" }
