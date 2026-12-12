@@ -17,6 +17,8 @@ Fan-made; not affiliated with or endorsed by Deep Field Games or Playstack. Abio
 
 Download the zips from the [Releases](../../releases) page. Full steps, updating, uninstalling and troubleshooting: [INSTALL.md](INSTALL.md).
 
+The zips are not files in this repository. They are built by `tools/make_release.sh` (see [Release zips](#release-zips)) and shared as GitHub releases. If there is no release yet, or you want the latest commit, build them on a Linux machine and copy the full zip to the Windows PC.
+
 **Windows:**
 
 1. Quit the game.
@@ -75,9 +77,11 @@ If you already have launch options, put `WINEDLLOVERRIDES="dwmapi=n,b"` at the f
 
 ## Release zips
 
-`tools/make_release.sh` builds two zips for players in `dist/`. It publishes nothing; where to share them is up to you. See [INSTALL.md](INSTALL.md) for what each zip holds.
+`tools/make_release.sh` builds two zips for players in `dist/` (ignored by git, so they never end up in the repository). It publishes nothing; where to share them is up to you. See [INSTALL.md](INSTALL.md) for what each zip holds.
 
 It also needs `git` and `zip`: `sudo pacman -S --needed git zip` (Arch), `sudo apt install git zip` (Debian), or `sudo dnf install git zip` (Fedora).
+
+The script runs on Linux. It is a bash script that runs `install.sh` and needs `git`, `curl`, `unzip`, `sha256sum` and `zip`, so it does not run in Windows cmd or PowerShell. Git Bash lacks `zip`. WSL should work like Linux but has not been tried. Windows players don't need to build anything: the full zip holds the Windows build of UE4SS whichever system made it, so build it on Linux and copy it over.
 
 - `AbioticMap-<date>-<commit>.zip` holds the mod, `install.sh` and `INSTALL.md`.
 - `AbioticMap-<date>-<commit>-full.zip` adds `Win64/`: UE4SS v3.0.1-553-gc68f4f7, set up by running `install.sh` against an empty folder, with the mod inside. UE4SS is MIT licensed; its `LICENSE` is included.
