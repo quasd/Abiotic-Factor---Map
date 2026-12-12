@@ -53,6 +53,11 @@ local BUTTON_COLOR = {
     keypad = { R = 1, G = 0.45, B = 0.3, A = 1 },
     keypad_open = { R = 0.42, G = 0.46, B = 0.48, A = 0.85 },   -- a keypad you have already opened
 }
+-- Marker names: the marker's colour, lighter, so they read on the floor plans.
+local function LabelColor(c)
+    local t = 0.35
+    return { R = c.R + (1 - c.R) * t, G = c.G + (1 - c.G) * t, B = c.B + (1 - c.B) * t, A = 1 }
+end
 local WEATHER_NAMES = { RadLeak = "Radiation leak", Fog = "Fog", Blackout = "Blackout",
     ColdSnap = "Cold snap", Spores = "Spores", BlackFog = "Black fog" }
 -- The Config.MapIcons entry for a button marker (open: an opened keypad).
@@ -767,6 +772,7 @@ local Style = {
     Title  = { R = 0.800, G = 0.820, B = 0.900, A = 1.0 },
     Text   = { R = 0.560, G = 0.600, B = 0.680, A = 1.0 },
     Shadow = { R = 0, G = 0, B = 0, A = 0.7 },
+    MapShadow = { R = 0, G = 0, B = 0, A = 0.95 },   -- names on the map: they sit on busy floor plans
     Locked = { R = 0.012, G = 0.014, B = 0.018, A = 0.92 },
     Lit    = { R = 1, G = 1, B = 1, A = 1 },
 }
@@ -989,11 +995,19 @@ local function TextScaleOf(tb)
     return ok and TextScale[addr] or 1
 end
 
-local function StyleText(tb, size, bold, color, justify)
+-- The drop shadow, about 1.5 screen pixels. Text drawn with the render-scale
+-- fallback shrinks its shadow too (to well under a pixel on small map names),
+-- so the offset is scaled back up.
+local function SetShadow(tb, strong)
+    local o = (strong and 1.5 or 1) / math.max(TextScaleOf(tb), 0.05)
+    pcall(function() tb:SetShadowOffset({ X = o, Y = o }) end)
+    pcall(function() tb:SetShadowColorAndOpacity(strong and Style.MapShadow or Style.Shadow) end)
+end
+
+local function StyleText(tb, size, bold, color, justify, strong)
     SetFontSize(tb, size, bold)
     SetTextColor(tb, color)
-    pcall(function() tb:SetShadowOffset({ X = 1, Y = 1 }) end)
-    pcall(function() tb:SetShadowColorAndOpacity(Style.Shadow) end)
+    SetShadow(tb, strong)
     pcall(function() tb:SetJustification(justify or JUSTIFY_CENTER) end)
     pcall(function() tb:SetClipping(CLIP_TO_BOUNDS) end)
 end
@@ -1003,8 +1017,7 @@ end
 local function StylePlate(tb, size)
     SetFontSize(tb, size, true, Config.NameplateOutline or 1)
     SetTextColor(tb, Config.NameplateColor or Config.OtherPlayerColor)
-    pcall(function() tb:SetShadowOffset({ X = 1, Y = 1 }) end)
-    pcall(function() tb:SetShadowColorAndOpacity(Style.Shadow) end)
+    SetShadow(tb)
     pcall(function() tb:SetJustification(JUSTIFY_CENTER) end)
     pcall(function() tb:SetClipping(0) end)
 end
@@ -1925,7 +1938,7 @@ local function RefreshWorld(ui, pawn)
         if on then
             -- styled per label: a label first shown later (pan, zoom, new map) needs it too
             if lb.size ~= nameSize then
-                StyleText(lb.tb, nameSize, true, Style.Title)
+                StyleText(lb.tb, nameSize, true, Style.Title, nil, true)
                 lb.size = nameSize
             end
             lb.slot:SetPosition({ X = x, Y = y })
@@ -1981,7 +1994,7 @@ local function RefreshWorld(ui, pawn)
                     taken[#taken + 1] = { x1, y1, x1 + tw, y2 }
                     if bt.text ~= text then SetText(bt.tb, text); bt.text = text end
                     if bt.size ~= bsize then
-                        StyleText(bt.tb, bsize, false, BUTTON_COLOR[bt.b.kind] or Style.Lit)
+                        StyleText(bt.tb, bsize, true, LabelColor(BUTTON_COLOR[bt.b.kind] or Style.Lit), nil, true)
                         bt.size = bsize
                     end
                     if bt.left ~= left then
@@ -2019,7 +2032,7 @@ local function RefreshWorld(ui, pawn)
         local text = located and string.format("%d  %.0f m", i, math.sqrt((wp.u - pu) ^ 2 + (wp.v - pv) ^ 2) / 100)
             or tostring(i)
         if ww.text ~= text then SetText(ww.tb, text); ww.text = text end
-        if ww.size ~= bsize then StyleText(ww.tb, bsize, true, WAYPOINT_COLOR); ww.size = bsize end
+        if ww.size ~= bsize then StyleText(ww.tb, bsize, true, WAYPOINT_COLOR, nil, true); ww.size = bsize end
         local left = x > halfW - 90   -- near the right edge: label on the left
         if ww.left ~= left then
             Align(ww.tslot, ww.tb, left and 1 or 0, 0.5)
@@ -2052,7 +2065,7 @@ local function RefreshWorld(ui, pawn)
         local text = located and string.format("Bed  %.0f m", math.sqrt((bu - pu) ^ 2 + (bv - pv) ^ 2) / 100)
             or "Bed"
         if wb.text ~= text then SetText(wb.tb, text); wb.text = text end
-        if wb.size ~= bsize then StyleText(wb.tb, bsize, true, Bed.color); wb.size = bsize end
+        if wb.size ~= bsize then StyleText(wb.tb, bsize, true, Bed.color, nil, true); wb.size = bsize end
         local left = x > halfW - 90
         if wb.left ~= left then
             Align(wb.tslot, wb.tb, left and 1 or 0, 0.5)
@@ -2093,7 +2106,7 @@ local function RefreshWorld(ui, pawn)
         local text = located and string.format("Bag  %.0f m", math.sqrt((gu - pu) ^ 2 + (gv - pv) ^ 2) / 100)
             or "Bag"
         if wg.text ~= text then SetText(wg.tb, text); wg.text = text end
-        if wg.size ~= bsize then StyleText(wg.tb, bsize, true, Bag.color); wg.size = bsize end
+        if wg.size ~= bsize then StyleText(wg.tb, bsize, true, Bag.color, nil, true); wg.size = bsize end
         local left = x > halfW - 90
         if wg.left ~= left then
             Align(wg.tslot, wg.tb, left and 1 or 0, 0.5)

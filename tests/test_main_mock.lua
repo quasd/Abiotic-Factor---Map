@@ -800,6 +800,14 @@ do
     assert(visible(kpBtn) and visible(kpTxt), "keypad in the found office1 shown")
     assert(lastText(kpTxt) == "Class 3 (Hacker T3)", "keypad label: " .. tostring(lastText(kpTxt)))
     assert(lastText(gkTxt) == "Class 6 (Gatekey)", "class 6 label: " .. tostring(lastText(gkTxt)))
+    do   -- marker names: bold, lighter than the marker, strong shadow
+        local sh = lastCall(kpTxt.__name, "SetShadowColorAndOpacity").args[1]
+        assert(sh.A > 0.9, "map names: strong shadow")
+        assert(lastCall(kpTxt.__name, "SetShadowOffset").args[1].X >= 1.5, "map names: shadow at least 1.5 px")
+        local tc = lastCall(kpTxt.__name, "SetColorAndOpacity").args[1].SpecifiedColor
+        assert(tc and tc.G > 0.45 and tc.B > 0.3, "keypad name lighter than its icon")
+        assert(lastCall(kpTxt.__name, "SetFont").args[1].TypefaceFontName:ToString() == "Bold", "marker names bold")
+    end
     package.loaded["config"].WorldMapKeypads = false; frame()
     assert(not visible(kpBtn) and not visible(kpTxt) and visible(vehBtn), "WorldMapKeypads = false hides only keypads")
     package.loaded["config"].WorldMapKeypads = true; frame()
