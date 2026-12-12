@@ -4,6 +4,8 @@ AbioticMap adds an in-game map to Abiotic Factor. Press **M** for a map of the f
 
 Fan-made; not affiliated with or endorsed by Deep Field Games or Playstack. Abiotic Factor is their game.
 
+New versions, source code and bug reports: https://github.com/quasd/Abiotic-Factor---Map
+
 - Works in single player and in multiplayer. Each player installs it for themselves. Other players and the server don't need it.
 - Tested with UE4SS **v3.0.1-553-gc68f4f7**. Other UE4SS versions may not work.
 - A game update can break UE4SS or the mod. If the game crashes or the map stops working after an update, remove the mod (see [Uninstall](#uninstall)).
