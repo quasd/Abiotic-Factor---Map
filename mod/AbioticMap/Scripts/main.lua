@@ -43,8 +43,10 @@ local function RebuildTransform(row)
 end
 
 local MapsByRow, MapOrder = {}, {}
+local RowByLower = {}   -- FNames compare case-insensitively: "map_office1" == "Map_Office1"
 for i, m in ipairs(Config.Maps) do
     MapsByRow[m.Row] = m
+    RowByLower[m.Row:lower()] = m.Row
     MapOrder[i] = m.Row
     RebuildTransform(m.Row)
 end
@@ -182,7 +184,7 @@ local function ReadOwnedMaps(pawn)
     local ok = pcall(function()
         comp.CurrentMaps:ForEach(function(_, elem)
             local s = ToStr(elem:get())
-            if s then owned[s] = true end
+            if s then owned[RowByLower[s:lower()] or s] = true end
         end)
     end)
     return owned, ok
@@ -375,6 +377,7 @@ end
 local function EnsureOverlay()
     if Valid(State.widget) and State.ui and Valid(State.ui.root) then return true end
     State.widget, State.ui, State.shownRow, State.shownOwned = nil, nil, nil, nil
+    State.widgetHidden = false
     local ok, w, uiOrErr = pcall(BuildOverlay)
     if not ok then
         Log("overlay build error: %s", tostring(w))
@@ -475,6 +478,10 @@ local function Refresh()
         ResetWorldState()
     end
     if not EnsureOverlay() then return end
+    if State.widgetHidden then
+        State.widgetHidden = false
+        State.widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
+    end
     local ui = State.ui
     local pawn = GetPawn()
     if not pawn then
@@ -581,9 +588,13 @@ local function SetVisible(on)
         QueueRefresh()
     else
         State.calibrating = false
+        -- Keep the widget (collapsed) and reuse it on the next show; it is only
+        -- rebuilt when it became invalid (new world).
         ExecuteInGameThread(function()
-            if Valid(State.widget) then pcall(function() State.widget:RemoveFromParent() end) end
-            State.widget, State.ui = nil, nil
+            if Valid(State.widget) and not State.visible then
+                pcall(function() State.widget:SetVisibility(VIS_COLLAPSED) end)
+                State.widgetHidden = true
+            end
         end)
     end
 end

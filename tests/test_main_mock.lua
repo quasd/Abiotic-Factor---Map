@@ -44,7 +44,7 @@ local World = {
     loc = { X = 0, Y = 0, Z = 100 },
     yaw = 0,
     level = "Facility_Dam_Lower",
-    maps = { "Map_Dam", "Map_Office1" },
+    maps = { "Map_Dam", "map_office1" },   -- the game really returns lower-case names for some rows
 }
 
 local function FNameMock(s) return { ToString = function() return s end } end
@@ -278,10 +278,30 @@ assert(lastCall(hostWidget.__name, "AddToViewport"), "new overlay added to viewp
 title = created[#created - 1]
 assert(lastText(title):find("Office Sector %- Level 1"), "sector re-detected after world change: " .. tostring(lastText(title)))
 
--- Diagnostics and close
+-- Diagnostics: the lower-case "map_office1" counts as Map_Office1
 press("KEY_F9+MOD_CONTROL")
+local diagFound = false
+for _, l in ipairs(printed) do
+    if l:find("Map_Office1%s+found=true") then diagFound = true end
+end
+assert(diagFound, "case-insensitive match reported in diagnostics")
+
+-- Close and reopen: the same widget is collapsed and reused, not rebuilt
+local function countCreated()
+    local n = 0
+    for _, l in ipairs(printed) do if l:find("overlay created", 1, true) then n = n + 1 end end
+    return n
+end
+local hostBefore, createdBefore = hostWidget, countCreated()
 press("KEY_M")
-assert(lastCall(hostWidget.__name, "RemoveFromParent"), "removed on close")
+local hide = lastCall(hostWidget.__name, "SetVisibility")
+assert(hide and hide.args[1] == 1, "overlay collapsed on close")
+assert(not lastCall(hostWidget.__name, "RemoveFromParent"), "not removed on close")
+press("KEY_M"); frames(2)
+assert(hostWidget == hostBefore and countCreated() == createdBefore, "overlay reused on reopen")
+local show = lastCall(hostWidget.__name, "SetVisibility")
+assert(show and show.args[1] == 3, "overlay visible again")
+press("KEY_M")
 
 -- No refresh errors were logged
 for _, s in ipairs(printed) do
