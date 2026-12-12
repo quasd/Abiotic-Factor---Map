@@ -747,8 +747,10 @@ do
     World.level, World.loc, World.yaw = "Facility_Office1", { X = 0, Y = 0, Z = 100 }, 0
     frames(15)
     press("KEY_M"); frames(2)
-    local ci = mapBase + PER_BUILD + 1
-    local clip = created[ci]
+    local ci = mapBase + PER_BUILD + 2     -- the clip, then the inner canvas that pans
+    local clip = created[ci - 1]
+    local content = created[ci]
+    assert(content.__class == "CanvasPanel", "inner pan canvas after the clip")
     local imgs = { created[ci + 1], created[ci + 2], created[ci + 3], created[ci + 4], created[ci + 5] }
     local labels = { created[ci + 6], created[ci + 7] }
     local ctitle
@@ -1211,7 +1213,15 @@ do
         assert(ignoring() == true, "camera held still while the map is open")
         local function axis(v) return { get = function() return v end } end
         local p0 = pos1()
-        turn(pawn, axis(3)); turn(pawn, axis(2)); look(pawn, axis(-4)); frame(); frame()
+        local function shift() local c = lastCall(content.__name, "SetRenderTranslation"); return c and c.args[1] end
+        turn(pawn, axis(3))   -- shifted at once, before any refresh
+        local sh = shift()
+        assert(sh and sh.X < -1 and math.abs(sh.Y) < 1e-6, "mouse right: contents shift left in the same frame")
+        local mk = lastCall(R.marker.__name, "SetRenderTranslation")
+        assert(mk and math.abs(mk.args[1].X - sh.X) < 1e-6, "your marker shifts with the map")
+        turn(pawn, axis(2)); look(pawn, axis(-4)); frame(); frame()
+        sh = shift()
+        assert(sh and sh.X == 0 and sh.Y == 0, "a full refresh redraws at the new pan and clears the shift")
         local p1 = pos1()
         assert(p1.X < p0.X - 1 and p1.Y > p0.Y + 1, "mouse right and up: the view moves right and up")
         press("KEY_HOME"); frame()

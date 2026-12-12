@@ -1652,14 +1652,23 @@ local function BuildWorld(ui)
     w.clip = NewWidget("/Script/UMG.CanvasPanel", tree)
     w.clipSlot = Place(ui.root, w.clip, 3)
     pcall(function() w.clip:SetClipping(1) end)   -- EWidgetClipping::ClipToBounds
+    -- Everything that pans sits in one inner canvas the size of the clip, so
+    -- mouse panning can shift it every frame between full refreshes (PanNow).
+    w.content = NewWidget("/Script/UMG.CanvasPanel", tree)
+    pcall(function()
+        local cs = w.clip:AddChildToCanvas(w.content)
+        cs:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
+        cs:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
+        cs:SetZOrder(1)
+    end)
     for i in ipairs(WorldLayers) do
         local img = NewWidget("/Script/UMG.Image", tree)
-        w.layers[i] = { img = img, slot = Place(w.clip, img, i) }
+        w.layers[i] = { img = img, slot = Place(w.content, img, i) }
         Show(img, false)
     end
     for i, lb in ipairs(WorldMap.labels or {}) do
         local tb = NewWidget("/Script/UMG.TextBlock", tree)
-        local slot = Place(w.clip, tb, 1000)
+        local slot = Place(w.content, tb, 1000)
         slot:SetAutoSize(true)
         local text = MapsByRow[lb.row] and MapsByRow[lb.row].Name or lb.row
         SetText(tb, text)
@@ -1673,7 +1682,7 @@ local function BuildWorld(ui)
         for j = 1, #line - 3, 2 do
             local u1, v1, u2, v2 = line[j], line[j + 1], line[j + 2], line[j + 3]
             local img = NewWidget("/Script/UMG.Image", tree)
-            local slot = Place(w.clip, img, 500)
+            local slot = Place(w.content, img, 500)
             img:SetColorAndOpacity(TRAM_COLOR)
             local _, _, _, ang = WV.Segment(u1, v1, u2, v2, 0, 0, 1)
             img:SetRenderTransformAngle(ang)
@@ -1684,7 +1693,7 @@ local function BuildWorld(ui)
     end
     for _, st in ipairs(TramLines.stations or {}) do
         local img = NewWidget("/Script/UMG.Image", tree)
-        local slot = Place(w.clip, img, 501)
+        local slot = Place(w.content, img, 501)
         img:SetColorAndOpacity(Style.Lit)
         local icon = SetIcon(img, "tramStation")   -- else a small diamond
         if not icon then img:SetRenderTransformAngle(45) end
@@ -1697,12 +1706,12 @@ local function BuildWorld(ui)
     w.buttons = {}
     for _, b in ipairs(Buttons) do
         local img = NewWidget("/Script/UMG.Image", tree)
-        local slot = Place(w.clip, img, 502)
+        local slot = Place(w.content, img, 502)
         img:SetColorAndOpacity(BUTTON_COLOR[b.kind] or Style.Lit)
         local icon = SetIcon(img, ButtonIcon(b))
         Show(img, false)
         local tb = NewWidget("/Script/UMG.TextBlock", tree)
-        local tslot = Place(w.clip, tb, 1001, 0, 0.5)
+        local tslot = Place(w.content, tb, 1001, 0, 0.5)
         tslot:SetAutoSize(true)
         SetText(tb, ButtonLabel(b))
         Show(tb, false)
@@ -1716,10 +1725,10 @@ local function BuildWorld(ui)
         local tex = FindOrLoad(Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed")
         if tex then img:SetBrushFromTexture(tex, false) end
         img:SetColorAndOpacity(Bed.color)
-        local slot = Place(w.clip, img, 504)
+        local slot = Place(w.content, img, 504)
         Show(img, false)
         local tb = NewWidget("/Script/UMG.TextBlock", tree)
-        local tslot = Place(w.clip, tb, 1002, 0, 0.5)
+        local tslot = Place(w.content, tb, 1002, 0, 0.5)
         tslot:SetAutoSize(true)
         Show(tb, false)
         w.bed = { img = img, slot = slot, tb = tb, tslot = tslot }
@@ -1769,6 +1778,21 @@ local function WorldCentre()
     return State.worldCentre
 end
 
+-- Shift the map contents and the player markers by (dx, dy) without a full
+-- refresh (mouse panning between refreshes); RefreshWorld sets it back to 0.
+local function SetPanShift(ui, dx, dy)
+    local w = ui.world
+    if not w or not Valid(w.content) then return end
+    if w.shiftX == dx and w.shiftY == dy then return end
+    w.shiftX, w.shiftY = dx, dy
+    local t = { X = dx, Y = dy }
+    pcall(function() w.content:SetRenderTranslation(t) end)
+    pcall(function() ui.marker:SetRenderTranslation(t) end)
+    for _, pl in ipairs(ui.players or {}) do
+        pcall(function() pl.marker:SetRenderTranslation(t); pl.label:SetRenderTranslation(t) end)
+    end
+end
+
 local function RefreshWorld(ui, pawn)
     local L = State.layout
     local w = ui.world or BuildWorld(ui)
@@ -1794,6 +1818,9 @@ local function RefreshWorld(ui, pawn)
     local fix = State.lastFix or WorldCentre()
     local cu, cv = (pu or fix.u) + State.panU, (pv or fix.v) + State.panV
     State.located, State.viewU, State.viewV = located, cu, cv
+    -- Everything below is placed for this pan: undo any per-frame shift.
+    State.drawn = { u = State.panU, v = State.panV, k = k }
+    SetPanShift(ui, 0, 0)
     local halfW, halfH = L.mapW / 2, L.mapH / 2
 
     local arr = WV.Arrange(WorldLayers, uu, pz or fix.z, plevel or fix.level,
@@ -1960,11 +1987,11 @@ local function RefreshWorld(ui, pawn)
         if not ww then
             ww = {}
             ww.img = NewWidget("/Script/UMG.Image", ui.tree)
-            ww.slot = Place(w.clip, ww.img, 503)
+            ww.slot = Place(w.content, ww.img, 503)
             ww.img:SetColorAndOpacity(WAYPOINT_COLOR)
             ww.img:SetRenderTransformAngle(45)
             ww.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
-            ww.tslot = Place(w.clip, ww.tb, 1002, 0, 0.5)
+            ww.tslot = Place(w.content, ww.tb, 1002, 0, 0.5)
             ww.tslot:SetAutoSize(true)
             w.waypoints[i] = ww
         end
@@ -2034,9 +2061,9 @@ local function RefreshWorld(ui, pawn)
             local tex = FindOrLoad(Config.DeathBagIcon or "/Game/Textures/GUI/icon_sadskull.icon_sadskull")
             if tex then wg.img:SetBrushFromTexture(tex, false) end
             wg.img:SetColorAndOpacity(Bag.color)
-            wg.slot = Place(w.clip, wg.img, 505)
+            wg.slot = Place(w.content, wg.img, 505)
             wg.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
-            wg.tslot = Place(w.clip, wg.tb, 1002, 0, 0.5)
+            wg.tslot = Place(w.content, wg.tb, 1002, 0, 0.5)
             wg.tslot:SetAutoSize(true)
             w.bags[i] = wg
         end
@@ -2132,8 +2159,8 @@ end
 
 local WheelTick   -- mouse wheel on the map; defined with the actions below
 local MouseTick   -- mouse movement pans the map; defined with the actions below
-local Mouse = { hooked = false, tries = 0, du = 0, dv = 0, pc = nil, seen = false }
-local MouseRelease
+local Mouse = { hooked = false, tries = 0, pc = nil, seen = false }
+local MouseRelease, PanNow
 local Wheel = { hooked = {}, tries = 0, ticks = 0 }
 
 local function ShowMessage(ui, title, text)
@@ -2871,9 +2898,26 @@ local function OnLook(axis)
         if not State.visible or Config.MousePan == false then return end
         local v = 0
         pcall(function() v = value:get() end)
-        if type(v) ~= "number" or v ~= v then return end
-        if axis == "u" then Mouse.du = Mouse.du + v else Mouse.dv = Mouse.dv + v end
+        if type(v) ~= "number" or v ~= v or v == 0 then return end
+        if not Mouse.seen then
+            Mouse.seen = true
+            Log("mouse pan: first movement (%s %.2f)", axis == "u" and "turn" or "look up", v)
+        end
+        -- Moving the mouse moves the view the same way, like looking around.
+        local f = (State.worldSpan or 12000) * 0.004 * (Config.MousePanSpeed or 1)
+        if axis == "u" then State.panU = State.panU + v * f
+        else State.panV = State.panV + v * f * (Config.MousePanInvertY and -1 or 1) end
+        PanNow()
     end
+end
+
+-- Called every frame from the look hooks (game thread): shift what is drawn
+-- by the pan since the last full refresh, so panning is as smooth as the
+-- frame rate; the next refresh redraws everything at the new pan.
+PanNow = function()
+    local ui, d = State.ui, State.drawn
+    if not ui or not ui.world or not ui.worldOn or not d then return end
+    SetPanShift(ui, -(State.panU - d.u) * d.k, -(State.panV - d.v) * d.k)
 end
 
 -- The look event names end in a number that differs per build: find them.
@@ -2906,7 +2950,7 @@ MouseRelease = function()
     if Mouse.pc and Valid(Mouse.pc) then
         pcall(function() Mouse.pc:SetIgnoreLookInput(false) end)
     end
-    Mouse.pc, Mouse.du, Mouse.dv = nil, 0, 0
+    Mouse.pc = nil
 end
 
 -- Called from Refresh (game thread) while the map is open.
@@ -2931,17 +2975,6 @@ MouseTick = function(pawn)
         MouseRelease()
         if pcall(function() pc:SetIgnoreLookInput(true) end) then Mouse.pc = pc end
     end
-    local du, dv = Mouse.du, Mouse.dv
-    Mouse.du, Mouse.dv = 0, 0
-    if du == 0 and dv == 0 then return end
-    if not Mouse.seen then
-        Mouse.seen = true
-        Log("mouse pan: first movement (turn %.2f, look up %.2f)", du, dv)
-    end
-    -- Moving the mouse moves the view the same way, like looking around.
-    local f = (State.worldSpan or 12000) * 0.004 * (Config.MousePanSpeed or 1)
-    State.panU = State.panU + du * f
-    State.panV = State.panV + dv * f * (Config.MousePanInvertY and -1 or 1)
 end
 
 local function Recentre()

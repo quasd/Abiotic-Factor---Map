@@ -111,7 +111,7 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads
 
 The mouse wheel normally switches your hotbar slot. While the map is open, the mod puts your slot back after each scroll. The item may flicker for a moment. With the map closed, the wheel works as usual. `Config.MouseWheelZoom = false` leaves the wheel to the game.
 
-Moving the mouse while the map is open pans it, the same way as looking around, and the camera stays still. The mod hooks the player's look events (`InpAxisEvt_Turn` / `InpAxisEvt_LookUp`, found by name at runtime) to add up the movement, and calls `SetIgnoreLookInput` on your controller while the map is open, giving look input back when it closes. `Config.MousePanSpeed` sets how far the map moves, `Config.MousePanInvertY = true` flips up and down, and `Config.MousePan = false` turns it off. The log says `mouse pan: hooked the look events` when it works.
+Moving the mouse while the map is open pans it, the same way as looking around, and the camera stays still. The mod hooks the player's look events (`InpAxisEvt_Turn` / `InpAxisEvt_LookUp`, found by name at runtime) to add up the movement, and calls `SetIgnoreLookInput` on your controller while the map is open, giving look input back when it closes. Each frame's movement shifts the drawn map at once (one inner canvas, moved with a render translation), and the full redraw every `Config.UpdateIntervalMs` then places everything at the new position, so panning follows the frame rate. `Config.MousePanSpeed` sets how far the map moves, `Config.MousePanInvertY = true` flips up and down, and `Config.MousePan = false` turns it off. The log says `mouse pan: hooked the look events` when it works.
 
 ## Facility map
 
