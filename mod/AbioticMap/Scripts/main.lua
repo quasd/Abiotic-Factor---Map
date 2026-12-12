@@ -266,18 +266,40 @@ local State = {
 }
 -- Like pcall, but logs calls that stall the frame (>= 8 ms; per name at most every 10 s).
 State.slowAt = {}
+-- Calls of 30 ms or more are always logged, with the time per section
+-- (State.Mark) of the top-level task.
 State.depth, State.modMs = 0, 0
+function State.Mark(name)
+    local p = State.prof
+    if p then p[#p + 1] = name; p[#p + 1] = os.clock() end
+end
 function State.Timed(name, fn, ...)
     local t0 = os.clock()
     State.depth = State.depth + 1
+    local top = State.depth == 1
+    if top then State.prof = { name, t0 } end
     local ok, err = pcall(fn, ...)
     State.depth = State.depth - 1
-    local ms = (os.clock() - t0) * 1000
-    if State.depth == 0 then State.modMs = State.modMs + ms end   -- for the hitch log
-    if ms >= 8 and os.time() - (State.slowAt[name] or 0) >= 10 then
+    local t1 = os.clock()
+    local ms = (t1 - t0) * 1000
+    if top then State.modMs = State.modMs + ms end   -- for the hitch log
+    local big = ms >= 30
+    if (ms >= 8 and os.time() - (State.slowAt[name] or 0) >= 10) or big then
         State.slowAt[name] = os.time()
-        Log("slow: %s took %.0f ms", name, ms)
+        local detail = ""
+        local p = top and State.prof
+        if big and p and #p > 2 then
+            p[#p + 1] = "end"; p[#p + 1] = t1
+            local parts = {}
+            for i = 1, #p - 2, 2 do
+                local d = (p[i + 3] - p[i + 1]) * 1000
+                if d >= 1 then parts[#parts + 1] = string.format("%s %.0f", p[i], d) end
+            end
+            detail = " (" .. table.concat(parts, ", ") .. ")"
+        end
+        Log("slow: %s took %.0f ms%s", name, ms, detail)
     end
+    if top then State.prof = nil end
     return ok, err
 end
 
@@ -2278,6 +2300,7 @@ local function RefreshWorld(ui, pawn)
     SetPanShift(ui, 0, 0)
     local halfW, halfH = L.mapW / 2, L.mapH / 2
 
+    State.Mark("layers")
     local arr = WV.Arrange(WorldLayers, uu, pz or fix.z, plevel or fix.level,
         (pz or fix.z) == nil and { faint = 0.9 } or nil)   -- no height known at all: no floor is faint
     local shown = 0
@@ -2306,6 +2329,7 @@ local function RefreshWorld(ui, pawn)
         end
         Show(lw.img, tex ~= nil)
     end
+    State.Mark("preload")
     -- Nothing loaded this update: preload the revealed layer nearest the view,
     -- so panning finds it ready. Its image holds it (unreferenced textures are
     -- garbage collected).
@@ -2325,6 +2349,7 @@ local function RefreshWorld(ui, pawn)
         end
     end
 
+    State.Mark("trams")
     -- Tram tracks near revealed levels.
     local tramOn = Config.WorldMapTram ~= false
     local function near(layers)
@@ -2358,6 +2383,7 @@ local function RefreshWorld(ui, pawn)
         if st.plate then Show(st.plate, on) end
     end
 
+    State.Mark("boxes")
     -- Legend in the bottom-left corner; button names keep clear of it.
     local size = math.floor(Clamp(L.textSize, 8, 13))
     local boxSize = math.max(size - 2, 8)
@@ -2370,6 +2396,7 @@ local function RefreshWorld(ui, pawn)
     Quests.Refresh(w.quests, halfW, halfH, boxSize)   -- top-left, above the legend
     Legend.Refresh(w.legend, halfW, halfH, boxSize,
         2 * halfH - 18 - math.max(w.keyHelp.boxH or 0, w.quests.boxH or 0))
+    State.Mark("label sizes")
     -- Names on the map shrink as you zoom out (down to 7 pt), so they do not crowd it.
     local zs = Clamp(math.sqrt((Config.WorldMapButtonLabelSpan or 9000) / span), 0.55, 1)
     local nameSize = math.max(7, math.floor(size * zs + 0.5))         -- sector names
@@ -2391,6 +2418,7 @@ local function RefreshWorld(ui, pawn)
         return true
     end
 
+    State.Mark("names")
     -- Sector names at their centre (found sectors only); drawn before button names.
     for _, lb in ipairs(w.labels) do
         local x, y = (lb.u - cu) * k, (lb.v - cv) * k
@@ -2409,6 +2437,7 @@ local function RefreshWorld(ui, pawn)
         Show(lb.tb, on)
     end
 
+    State.Mark("buttons")
     -- Buttons in revealed levels. Zoomed in, each is named in full; zoomed out,
     -- briefly (what a keypad needs). Weather buttons are named first, and a
     -- name that would overlap one already drawn is left out.
@@ -2468,6 +2497,7 @@ local function RefreshWorld(ui, pawn)
         end
     end
 
+    State.Mark("waypoints")
     -- Waypoints: a numbered diamond with its distance. Off-screen ones sit
     -- dimmed at the edge, in their direction.
     local ws = Clamp(L.mapW * 0.009, 8, 12)
@@ -2510,6 +2540,7 @@ local function RefreshWorld(ui, pawn)
         Show(w.waypoints[i].img, false)
         Show(w.waypoints[i].tb, false)
     end
+    State.Mark("bed")
     -- Bed: like a waypoint, kept at the edge when outside the view.
     if State.tick % 30 == 11 then State.Timed("bed", Bed.Update, pawn, State.tick == 11) end
     local bed = Config.WorldMapBed ~= false and Bed.key and Bed.spots[Bed.key]
@@ -2539,6 +2570,7 @@ local function RefreshWorld(ui, pawn)
     end
     Show(wb.img, bed and true or false)
     Show(wb.tb, bed and true or false)
+    State.Mark("bags")
     -- Death bags: like the bed, until picked up.
     if State.tick % 30 == 16 then State.Timed("bag", Bag.Update, pawn, State.tick == 16) end
     local bags = Config.WorldMapDeathBag ~= false and Bag.Spots() or {}
@@ -2584,6 +2616,7 @@ local function RefreshWorld(ui, pawn)
         Show(w.bags[i].img, false)
         Show(w.bags[i].tb, false)
     end
+    State.Mark("quest spots")
     -- Quest objectives: the game's waypoint of each active quest; like the bed,
     -- kept at the edge when outside the view.
     local nq = 0
@@ -2631,6 +2664,7 @@ local function RefreshWorld(ui, pawn)
         Show(w.questSpots[i].img, false)
         Show(w.questSpots[i].tb, false)
     end
+    State.Mark("npcs")
     -- NPCs and vendors: an icon and the name, only inside the view.
     if State.tick % 30 == 8 then
         local ok, err = State.Timed("npcs", NPC.Update, pawn, State.tick == 8)
@@ -2693,6 +2727,7 @@ local function RefreshWorld(ui, pawn)
     Show(w.cross[1], panned)
     Show(w.cross[2], panned)
 
+    State.Mark("players")
     -- The player: at the centre unless the view is panned (then clamped, dimmed).
     local mx, my = -State.panU * k, -State.panV * k
     local inside = math.abs(mx) <= halfW and math.abs(my) <= halfH
@@ -2722,6 +2757,7 @@ local function RefreshWorld(ui, pawn)
     end
     ShowPlayers(ui, shownPlayers, State.selfX, State.selfY)
 
+    State.Mark("status")
     local K = KeyLabel
     local revealedCount, areaCount = 0, 0   -- streamed levels; persistent-level parts are not counted
     for i, l in ipairs(WorldLayers) do
@@ -2807,6 +2843,7 @@ local function Refresh()
         State.Timed("players", UpdateOthers, pawn)
     end
     if State.tick % 300 == 1 and Config.WorldMapKeypads ~= false then State.Timed("keypads", Keypads.Scan, State.pc) end
+    State.Mark("world setup")
     RefreshWorld(ui, pawn)
 end
 
@@ -3171,13 +3208,16 @@ local function RefreshPlates()
     if not pc then HideAll3D() return end
     local pawn = pc.Pawn
     if not Valid(pawn) then HideAll3D() return end
+    State.Mark("players")
     if Plates.tick % 15 == 1 then UpdateOthers(pawn) end
+    State.Mark("waypoint markers")
     local okB, errB = pcall(Beacons.Refresh, pc, pawn)
     if not okB and not Beacons.errLogged then
         Beacons.errLogged = true
         Log("waypoint marker error: %s", tostring(errB))
     end
     if not Plates.on then HidePlates() return end
+    State.Mark("plates")
 
     local mode = Config.NameplateMode or "engine"
     if Plates.mode ~= mode then
@@ -3246,6 +3286,7 @@ local function RefreshPlates()
         end
     end
 
+    State.Mark("tags")
     if engine then
         local base = #list > 0 and PlateBaseSize(list[1].vw, list[1].vh)
         for _, e in ipairs(list) do

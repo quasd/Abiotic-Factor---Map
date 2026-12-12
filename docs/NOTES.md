@@ -192,3 +192,5 @@ UE4SS registers its Lua LoadMap pre/post callbacks in `LuaMod::on_program_start`
 ## Area loading hitches
 
 The game's `DefaultEngine.ini` lets streaming take up to ~25 ms a frame (`s.PriorityAsyncLoadingExtraTime=15` plus 5 + 5) and forces a full GC after each level streams out. Settings in the user `Engine.ini` are dropped by the game (file rewritten on exit, values never applied), so the mod sets lower values with console commands at start (`Config.EngineSettings`; log: `engine settings: name before -> after`).
+
+With those set, stalls remain in the main facility (2026-12-12: 60–210 ms at area changes) but not in separate zones such as V_Salem. The hitch log showed 1–3 ms of mod time in those frames, so they are the game's own streaming.
