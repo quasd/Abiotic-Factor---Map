@@ -4,6 +4,8 @@ An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod, for Windows and 
 
 Fan-made; not affiliated with or endorsed by Deep Field Games or Playstack. Abiotic Factor is their game.
 
+![The facility map in game: explored areas coloured by sector, tram lines, keypad markers with the Keypad Hacker tier, your bed at the top edge, the legend bottom-left and the key list top-right](docs/images/facility-map.png)
+
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
 - **Also drawn:** your bed, the bag you dropped when you died (until you pick it up), your waypoints (also shown in the 3D view), tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
