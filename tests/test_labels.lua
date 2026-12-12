@@ -71,5 +71,6 @@ end
 
 assert(Labels.Fade(100, 2500, 6000) == 1 and Labels.Fade(7000, 2500, 6000) == 0
     and near(Labels.Fade(4250, 2500, 6000), 0.5), "fade")
+assert(near(Labels.Fade(50000, 2500, 6000, 0.6), 0.6) and near(Labels.Fade(4250, 2500, 6000, 0.6), 0.8), "fade floor")
 
 print("test_labels: OK")

@@ -94,10 +94,13 @@ function Labels.Project(cam, p, W, H)
 end
 
 -- 1 up to `start`, falling linearly to 0 at `max`.
-function Labels.Fade(dist, start, max)
+-- Distance fade: 1 up to `start`, falling linearly to `floor` (default 0) at
+-- `max` and staying there.
+function Labels.Fade(dist, start, max, floor)
+    floor = floor or 0
     if dist <= start then return 1 end
-    if dist >= max then return 0 end
-    return 1 - (dist - start) / (max - start)
+    if dist >= max then return floor end
+    return 1 - (1 - floor) * (dist - start) / (max - start)
 end
 
 return Labels

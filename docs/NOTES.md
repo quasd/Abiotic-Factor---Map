@@ -62,7 +62,8 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - Projection: `PlayerController:ProjectWorldLocationToScreen(loc, out, false)`. UE4SS fills the struct out param into the `out` table. If that returns no screen position, the mod falls back to its own projection, using `PlayerCameraManager` location, rotation and FOV with the horizontal FOV kept. Which method is used is logged once. Pixels are divided by the viewport DPI scale to get Slate units.
   - Behind the camera (depth ≤ 1 cm) or more than 10% off-screen: hidden at once.
   - Occlusion: `KismetSystemLibrary:LineTraceSingle` from the camera to the head on the Visibility channel, ignoring the local pawn. It runs per player every 5 ticks, staggered between players. A hit counts as a wall unless it is the target itself (`HitObjectHandle.ReferenceObject`, UE 5.4) or lies within 60 cm of the head. If the trace call fails, the test is switched off and the failure logged.
-  - Opacity eases towards fade × visible. Fade is 1 up to `NameplateFadeStart` and falls linearly to 0 at `NameplateMaxDistance`. Font size shrinks to 65% with distance.
+  - Opacity eases towards the fade, which is capped at `NameplateOccludedOpacity` behind walls (or 0 with `NameplateOcclusion = true`). Fade is 1 up to `NameplateFadeStart` and falls linearly to `NameplateFarOpacity` (0.6) at `NameplateMaxDistance`, then stays there, so names never vanish with distance. Font size shrinks to 65% with distance.
+  - Range is still limited by network relevancy: the client only has other players' pawns within the server's net cull distance (UE default for characters is 150 m; the game may set its own). Beyond that there is no pawn to label.
   - Overlaps: names are placed nearest first, each stacking one line higher if the spot above its head is taken.
 - Not tested in game: the out-param form of `ProjectWorldLocationToScreen`, and whether held items or the other player's attachments make the wall test report false walls. `F7` hides nameplates if they misbehave.
 
@@ -146,7 +147,7 @@ Do these after `./install.sh` and setting the launch option:
 6. `Page Up`/`Page Down` cycles only through maps you have found. `Home` returns to the current sector.
 7. Join a multiplayer game as a client and repeat steps 3–5.
    - Other players' names float above their heads in the 3D view (no item needed). With an Employee Locator (trinket) or Employee Locator Watch on both players, their name also appears next to their pin on the map. The log says which projection method is in use.
-   - The nameplate fades with distance, disappears when you turn away, and fades when a wall is in between.
+   - The nameplate dims with distance but stays visible far away, disappears when you turn away, and dims when a wall is in between. Note the farthest distance at which a name still shows.
    - `F7` toggles nameplates.
 8. Send back `…/ue4ss/Mods/AbioticMap/calibration_user.lua` and any `[AbioticMap]` errors from the log.
 

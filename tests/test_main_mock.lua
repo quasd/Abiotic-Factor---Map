@@ -664,10 +664,16 @@ do
     assert(math.abs(p.X) < 1e-6 and b[4] <= headY + 1e-6 and b[4] > headY - 10, "plate sits just above the head")
     local op = lastCall(alice.__name, "SetRenderOpacity").args[1]
     assert(op > 0.95, "close player fully opaque: " .. op)
-    -- Behind a wall: fades out
+    -- Behind a wall: dimmed by default, hidden with NameplateOcclusion = true
+    assert(Config.NameplateOcclusion == "dim", "walls dim names by default")
     World.wall = true
     frames(20)
+    op = lastCall(alice.__name, "SetRenderOpacity").args[1]
+    assert(shownPlates() == "Alice" and math.abs(op - 0.45) < 0.03, "occluded plate dimmed: " .. op)
+    Config.NameplateOcclusion = true
+    frames(20)
     assert(not plateVisible() or shownPlates() == "", "occluded plate hidden")
+    Config.NameplateOcclusion = "dim"
     World.wall = false
     frames(20)
     assert(plateVisible() and shownPlates() == "Alice", "visible again")
@@ -676,14 +682,21 @@ do
     frame()
     assert(not plateVisible(), "behind the camera")
     camState.rot = { Pitch = 0, Yaw = 0, Roll = 0 }
-    -- Far away: faded with distance, then gone
-    camState.loc = { X = -4000 - 4250, Y = 7000, Z = 113 }
+    -- Far away: dims with distance but stays readable at any range
+    camState.loc = { X = -4000 - 5250, Y = 7000, Z = 113 }
     frames(20)
     op = lastCall(alice.__name, "SetRenderOpacity").args[1]
-    assert(plateVisible() and math.abs(op - 0.5) < 0.05, "half faded at 42.5 m: " .. op)
-    camState.loc = { X = -4000 - 7000, Y = 7000, Z = 113 }
+    assert(plateVisible() and math.abs(op - 0.8) < 0.05, "half way at 52.5 m: " .. op)
+    camState.loc = { X = -4000 - 50000, Y = 7000, Z = 113 }
     frames(20)
-    assert(not plateVisible(), "too far")
+    op = lastCall(alice.__name, "SetRenderOpacity").args[1]
+    -- (Carol, 540 m ahead in another sector, now shows too: she has a pager)
+    assert(plateVisible() and shownPlates() == "Alice,Carol" and math.abs(op - 0.6) < 0.03,
+        "still shown at 500 m: " .. op .. " [" .. shownPlates() .. "]")
+    Config.NameplateFarOpacity = 0
+    frames(20)
+    assert(not plateVisible(), "hidden far away with NameplateFarOpacity = 0")
+    Config.NameplateFarOpacity = 0.6
     -- Ignore the pager: Bob too; Bob stands next to Alice: names stacked, not overlapping
     camState.loc = { X = -4500, Y = 7000, Z = 100 }
     Config.NameplatesIgnorePager = true

@@ -64,10 +64,17 @@ Config.ShowNameplates = true
 Config.NameplatesIgnorePager = true
 Config.NameplateColor = { R = 0.85, G = 1.0, B = 0.9, A = 1.0 }
 Config.NameplateScale = 1.0          -- font size multiplier
-Config.NameplateFadeStart = 2500     -- full opacity up to this distance (cm)
-Config.NameplateMaxDistance = 6000   -- invisible from this distance on (cm)
--- Hide names of players behind walls (one line trace per player, a few times per second).
-Config.NameplateOcclusion = true
+-- Names are shown at any distance: full opacity up to NameplateFadeStart, then
+-- dimming to NameplateFarOpacity at NameplateMaxDistance and staying there.
+-- NameplateFarOpacity = 0 hides names from NameplateMaxDistance on.
+Config.NameplateFadeStart = 2500     -- cm
+Config.NameplateMaxDistance = 8000   -- cm
+Config.NameplateFarOpacity = 0.6
+-- Players behind walls (one line trace per player, a few times per second):
+-- "dim" = show the name dimmed (NameplateOccludedOpacity), true = hide it,
+-- false = no wall test.
+Config.NameplateOcclusion = "dim"
+Config.NameplateOccludedOpacity = 0.45
 
 -- How often the marker is refreshed while the map is open (milliseconds).
 Config.UpdateIntervalMs = 33

@@ -1628,7 +1628,8 @@ local function RefreshPlates()
             local loc = o.pawn:K2_GetActorLocation()
             local head = { x = loc.X, y = loc.Y, z = loc.Z + (o.headZ or 113) }
             local dist = math.sqrt((head.x - cam.x) ^ 2 + (head.y - cam.y) ^ 2 + (head.z - cam.z) ^ 2)
-            local fade = Labels.Fade(dist, Config.NameplateFadeStart or 2500, Config.NameplateMaxDistance or 6000)
+            local fade = Labels.Fade(dist, Config.NameplateFadeStart or 2500, Config.NameplateMaxDistance or 8000,
+                Config.NameplateFarOpacity or 0)
             local sx, sy
             if fade > 0 then
                 if not pxW then pxW, pxH, scale = ViewportInfo(pc) end
@@ -1646,7 +1647,11 @@ local function RefreshPlates()
             if not sx then
                 info.alpha = 0                       -- behind the camera / off screen / too far
             else
-                local target = info.occluded and 0 or fade
+                local target = fade
+                if info.occluded and Config.NameplateOcclusion then
+                    target = Config.NameplateOcclusion == "dim"
+                        and math.min(fade, Config.NameplateOccludedOpacity or 0.45) or 0
+                end
                 local a = info.alpha or 0
                 a = a + (target - a) * 0.3
                 if math.abs(a - target) < 0.02 then a = target end
@@ -1667,7 +1672,7 @@ local function RefreshPlates()
     table.sort(list, function(a, b) return a.dist < b.dist end)   -- nearest gets the best spot
     local vw, vh = list[1].vw, list[1].vh
     local base = Clamp(math.min(vw, vh) * 0.016, 9, 18) * (Config.NameplateScale or 1)
-    local maxD = Config.NameplateMaxDistance or 6000
+    local maxD = Config.NameplateMaxDistance or 8000
     local items = {}
     for i = 1, math.min(#list, MAX_PLAYERS) do
         local e = list[i]
