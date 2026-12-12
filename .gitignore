@@ -1,0 +1,4 @@
+tools/out/
+calibration/*.tmp
+*.pyc
+__pycache__/
