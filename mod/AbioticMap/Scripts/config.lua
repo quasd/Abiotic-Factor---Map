@@ -48,9 +48,9 @@ Config.PagerInventories = { "CharacterEquipSlotInventory", "CharacterHotbarInven
 -- Nameplates: other players' names above their heads in the 3D view (drawn
 -- in the overlay, hidden while the map is open). F7 toggles them in game.
 Config.ShowNameplates = true
--- false = same pager rule as the map markers (Config.RequirePager);
--- true = always show nameplates, pager or not.
-Config.NameplatesIgnorePager = false
+-- true (default) = always show nameplates in the 3D view, pager or not;
+-- false = same pager rule as the map markers (Config.RequirePager).
+Config.NameplatesIgnorePager = true
 Config.NameplateColor = { R = 0.85, G = 1.0, B = 0.9, A = 1.0 }
 Config.NameplateScale = 1.0          -- font size multiplier
 Config.NameplateFadeStart = 2500     -- full opacity up to this distance (cm)

@@ -1264,8 +1264,8 @@ end
 -- projected to the screen with PlayerController.ProjectWorldLocationToScreen
 -- (camera maths as a fallback); names behind the camera are hidden, names
 -- behind walls fade out (one Visibility line trace per player, a few times a
--- second), and every name fades with distance. Same pager rule as the map
--- markers unless Config.NameplatesIgnorePager.
+-- second), and every name fades with distance. Shown for everyone by default;
+-- with Config.NameplatesIgnorePager = false the map markers' pager rule applies.
 local function PlateVisible(o)
     if Config.NameplatesIgnorePager then return true end
     return OtherVisible(o)

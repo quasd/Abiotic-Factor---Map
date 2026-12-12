@@ -601,6 +601,8 @@ press("KEY_M")
 
 -- Nameplates (map closed). Camera 500 cm behind Alice, looking along +X.
 do
+    assert(Config.NameplatesIgnorePager == true, "nameplates ignore the pager by default")
+    Config.NameplatesIgnorePager = false   -- the pager-rule cases below
     local camState = { loc = { X = -4500, Y = 7000, Z = 100 }, rot = { Pitch = 0, Yaw = 0, Roll = 0 }, fov = 90 }
     rawset(currentPC, "PlayerCameraManager", MockObj("PlayerCameraManager", {
         GetCameraLocation = function() return camState.loc end,
