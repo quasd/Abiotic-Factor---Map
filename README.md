@@ -42,7 +42,7 @@ The installer:
    To use another folder, pass `--game-dir DIR`.
 3. Sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. UE4SS's LoadMap hook crashes Abiotic Factor at the main menu; see [docs/NOTES.md](docs/NOTES.md#crash-at-the-main-menu-ue4ss-loadmap-hook-fixed).
 4. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
-5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. Your `waypoints.lua`, `visited.lua` and `bed.lua` there are never overwritten.
+5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. Your `waypoints.lua`, `visited.lua`, `bed.lua` and `keypads.lua` there are never overwritten.
 6. Writes `ue4ss/abiotic-map-install-manifest.txt`, which uninstall uses.
 
 The installer refuses to run while the game is running. It also stops if a `dwmapi.dll` or `ue4ss/` exists that it didn't install. With `--force` it installs anyway: it first backs up every file it would overwrite as `*.abiotic-map-backup`, and uninstall restores those files.
@@ -74,7 +74,7 @@ It also needs `git` and `zip`: `sudo pacman -S --needed git zip` (Arch), `sudo a
 ./install.sh --uninstall
 ```
 
-Your `calibration_user.lua`, `waypoints.lua`, `visited.lua` and `bed.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
+Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua` and `keypads.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
 
 ## Keys
 
@@ -108,6 +108,7 @@ The facility map is one seamless plan of the facility, built offline from the le
   - blue: the two weather stop buttons. "Ends Radiation leak" is in MF West (crane room); "Ends Fog" is in Office 3. Their names are always shown.
   - green: the 10 vehicle recall stations and the cart recall button ("Vehicle recall", "Cart recall").
   - orange: keypads (84, one marker per door). The name gives the clearance class and the item that opens it without the code: "Class 3 (Hacker T3)". Class 1 opens with the plain Keypad Hacker; Class 6 needs the Gatekey. `Config.WorldMapKeypads = false` hides keypads.
+  - grey: keypads you have already opened (no name). The mod reads each keypad's `Activated` flag in the loaded areas when you open the map and every 10 s while it is open, and remembers opened ones per world in `Mods/AbioticMap/keypads.lua`, so they stay grey from anywhere. A keypad you opened before installing this version turns grey once you have had the map open near it.
   - Zoomed out, recall and keypad names are short: "Vehicle", "Cart", or just the item a keypad needs ("Hacker T3", "Gatekey"). Zoomed in (`Config.WorldMapButtonLabelSpan`), they are shown in full. A name goes on the right of its marker, or the left if that side is taken; where names would overlap (each other, a sector name or a box), some are left out until you zoom in. Sector, button, waypoint and bed names get smaller as you zoom out, down to 7 pt.
   - `Config.WorldMapButtons = false` hides the other buttons. Tram call buttons are not marked; they are at the tram stations.
 - **Employee Locator:** the map shows where you are only while you carry an Employee Locator (the trinket or the watch, anywhere in your equipment, hotbar or backpack). Without one there is no marker and no distances to waypoints or your bed; the map stays where you last had a locator (or in the middle of the facility) and you can still pan, zoom and add waypoints at the cross. Areas you walk through are still remembered. `Config.MapNeedsLocator = false` always shows your position.

@@ -50,6 +50,7 @@ local BUTTON_COLOR = {
     vehicle = { R = 0.75, G = 0.95, B = 0.45, A = 1 },
     cart = { R = 0.75, G = 0.95, B = 0.45, A = 1 },
     keypad = { R = 1, G = 0.45, B = 0.3, A = 1 },
+    keypad_open = { R = 0.42, G = 0.46, B = 0.48, A = 0.85 },   -- a keypad you have already opened
 }
 local WEATHER_NAMES = { RadLeak = "Radiation leak", Fog = "Fog", Blackout = "Blackout",
     ColdSnap = "Cold snap", Spores = "Spores", BlackFog = "Black fog" }
@@ -90,6 +91,15 @@ local Bed = {
 for key, b in pairs(LoadTableFile(Bed.path)) do
     if type(key) == "string" and type(b) == "table" and tonumber(b.x) and tonumber(b.y) then
         Bed.spots[key] = { x = tonumber(b.x), y = tonumber(b.y), z = tonumber(b.z) or 0 }
+    end
+end
+-- Keypads already opened, per world (see Keypads.Scan).
+local Keypads = { path = ModDir .. "/keypads.lua", worlds = {}, set = nil, logged = false }
+for wk, t in pairs(LoadTableFile(Keypads.path)) do
+    if type(wk) == "string" and type(t) == "table" then
+        local set = {}
+        for k, v in pairs(t) do if type(k) == "string" and v == true then set[k] = true end end
+        Keypads.worlds[wk] = set
     end
 end
 local function ButtonKindOn(kind)
@@ -1087,6 +1097,7 @@ local function ResetWorldState()
     State.widget, State.ui = nil, nil
     State.detectedRow, State.level = nil, nil
     State.lastFix, State.located, State.viewU, State.viewV = nil, nil, nil, nil   -- a fix is per world
+    Keypads.set = nil
     State.worldLevel = nil
     State.owned, State.ownedKnown = {}, false
     State.tick = 0
@@ -1145,6 +1156,87 @@ local function LayerRevealed(l)
     return false
 end
 
+-- Keypads already opened. A keypad (Button_Keypad_C) sets its Activated flag
+-- once its code or a hacker was used. The flag is read from the keypads in
+-- loaded levels and kept per world in <mod>/keypads.lua, so opened doors stay
+-- marked while their area is not loaded. The scan (FindAllOf walks every
+-- object and costs a frame) runs when the map opens and every 10 s while open.
+function Keypads.Key(b) return string.format("%.0f,%.0f,%.0f", b.u, b.v, b.z) end
+
+function Keypads.Save()
+    local f, err = io.open(Keypads.path, "w")
+    if not f then
+        Log("cannot write %s: %s", Keypads.path, tostring(err))
+        return
+    end
+    f:write("-- Keypads you have opened, per world (marker position u,v,z). Delete to forget.\nreturn {\n")
+    local wks = {}
+    for wk in pairs(Keypads.worlds) do wks[#wks + 1] = wk end
+    table.sort(wks)
+    for _, wk in ipairs(wks) do
+        local keys = {}
+        for k in pairs(Keypads.worlds[wk]) do keys[#keys + 1] = k end
+        table.sort(keys)
+        f:write(string.format("    [%q] = {\n", wk))
+        for _, k in ipairs(keys) do f:write(string.format("        [%q] = true,\n", k)) end
+        f:write("    },\n")
+    end
+    f:write("}\n")
+    f:close()
+end
+
+-- The keypad marker (one per door) a keypad actor at world location loc belongs to.
+function Keypads.Marker(loc)
+    local u, v = WV.ToMap(loc.X, loc.Y)
+    local best, bestD = nil, 400
+    for _, b in ipairs(Buttons) do
+        if b.kind == "keypad" and math.abs(b.z - loc.Z) < 300 then
+            local d = math.sqrt((b.u - u) ^ 2 + (b.v - v) ^ 2)
+            if d < bestD then best, bestD = b, d end
+        end
+    end
+    return best
+end
+
+function Keypads.Scan(pc)
+    local wk = Bed.WorldKey(pc)
+    local set = Keypads.worlds[wk] or {}
+    Keypads.worlds[wk], Keypads.set = set, set
+    local doors, n = {}, 0   -- marker key -> any of its keypads opened
+    for _, a in ipairs(FindAllOf("Button_Keypad_C") or {}) do
+        if Valid(a) and not a:GetFullName():find("Default__", 1, true) then
+            local loc, act
+            pcall(function() loc = a:K2_GetActorLocation() end)
+            pcall(function() act = a.Activated end)
+            local b = loc and type(act) == "boolean" and Keypads.Marker(loc)
+            if b then
+                n = n + 1
+                local key = Keypads.Key(b)
+                doors[key] = doors[key] or act
+            end
+        end
+    end
+    local changed, nOpen = false, 0
+    for key, open in pairs(doors) do
+        if open then nOpen = nOpen + 1 end
+        if open and not set[key] then set[key] = true; changed = true
+        elseif not open and set[key] then set[key] = nil; changed = true end
+    end
+    if changed then Keypads.Save() end
+    if not Keypads.logged then
+        Keypads.logged = true
+        Log("keypads: %d loaded (on %d marked doors), %d of those doors open", n, (function()
+            local c = 0
+            for _ in pairs(doors) do c = c + 1 end
+            return c
+        end)(), nOpen)
+    end
+end
+
+function Keypads.IsOpen(b)
+    return Keypads.set ~= nil and Keypads.set[b.key or Keypads.Key(b)] == true
+end
+
 -- Layer PNG loaded at runtime (KismetRenderingLibrary.ImportFileAsTexture2D).
 local function WorldTexture(i)
     local t = WorldTex[i]
@@ -1187,6 +1279,8 @@ function Legend.Rows()
         { shape = "square", color = BUTTON_COLOR.weather, text = "Button: ends a weather event", on = buttons },
         { shape = "square", color = BUTTON_COLOR.vehicle, text = "Button: recalls a vehicle or cart", on = buttons },
         { shape = "square", color = BUTTON_COLOR.keypad, text = "Keypad: its code, or the hacker named",
+          on = function() return Config.WorldMapKeypads ~= false end },
+        { shape = "square", color = BUTTON_COLOR.keypad_open, text = "Keypad you have opened",
           on = function() return Config.WorldMapKeypads ~= false end },
         { shape = "faded", color = { R = 0.55, G = 0.6, B = 0.62, A = 0.4 }, text = "Faded: another floor" },
     }
@@ -1391,6 +1485,7 @@ local function BuildWorld(ui)
         tslot:SetAutoSize(true)
         SetText(tb, ButtonLabel(b))
         Show(tb, false)
+        if b.kind == "keypad" then b.key = Keypads.Key(b) end
         w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b, text = ButtonLabel(b),
             layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
     end
@@ -1592,11 +1687,17 @@ local function RefreshWorld(ui, pawn)
                     bt.slot:SetPosition({ X = x, Y = y })
                 end
                 Show(bt.img, on)
+                -- an opened keypad: grey, no name (nothing left to unlock)
+                local open = on and bt.b.kind == "keypad" and Keypads.IsOpen(bt.b)
+                if on and bt.open ~= open then
+                    bt.img:SetColorAndOpacity(open and BUTTON_COLOR.keypad_open or BUTTON_COLOR.keypad)
+                    bt.open = open
+                end
                 local text = ButtonLabel(bt.b, not full)
                 local tw = utf8.len(text) * bsize * PT * GLYPH_W
                 local y1, y2 = y - textH / 2, y + textH / 2
                 local left   -- nil: no room for the name; else which side of the marker
-                if on then
+                if on and not open then
                     if x + bs + tw < halfW and free(x + bs, y1, x + bs + tw, y2) then left = false
                     elseif x - bs - tw > -halfW and free(x - bs - tw, y1, x - bs, y2) then left = true end
                 end
@@ -1805,6 +1906,7 @@ local function Refresh()
         MarkVisited(State.worldLevel)
         UpdateOthers(pawn)
     end
+    if State.tick % 300 == 1 and Config.WorldMapKeypads ~= false then pcall(Keypads.Scan, State.pc) end
     RefreshWorld(ui, pawn)
 end
 
@@ -2404,6 +2506,12 @@ local function DumpDiagnostics()
         Log("Floor (%s): %s", tostring(how), tostring(full or (obj and obj:GetFullName())))
         Log("Level: %s -> map row %s, facility map layer %s", tostring(level),
             tostring(level and RowForLevel(level)), tostring(State.worldLevel))
+        Keypads.logged = false   -- the scan logs its counts again
+        local ok = pcall(Keypads.Scan, pc)
+        local nOpen = 0
+        for _ in pairs(Keypads.set or {}) do nOpen = nOpen + 1 end
+        Log("Keypads: scan ok=%s, %d marked doors opened in this world (%s)", tostring(ok), nOpen,
+            tostring(Bed.WorldKey(pc)))
         local comp = GetProgressionComponent(pawn)
         Log("ProgressionComponent: %s", comp and comp:GetFullName() or "NOT FOUND")
         local owned, ok = ReadOwnedMaps(pawn)

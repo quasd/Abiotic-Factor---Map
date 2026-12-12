@@ -6,3 +6,4 @@ mod/AbioticMap/visited.lua
 dist/
 mod/AbioticMap/waypoints.lua
 mod/AbioticMap/bed.lua
+mod/AbioticMap/keypads.lua

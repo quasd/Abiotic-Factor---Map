@@ -237,6 +237,7 @@ FindAllOf = function(cls)
     scans[cls] = (scans[cls] or 0) + 1
     if cls == "PlayerController" then return { currentPC or pc } end
     if cls == "Deployed_Furniture_Bed_ParentBP_C" then return World.beds end
+    if cls == "Button_Keypad_C" then return World.keypads end
     if cls == "Abiotic_PlayerCharacter_C" then
         local all = { pawn }
         for _, o in ipairs(others) do if not rawget(o, "__dead") then all[#all + 1] = o end end
@@ -777,6 +778,30 @@ do
     assert(not visible(kpBtn) and not visible(kpTxt) and visible(vehBtn), "WorldMapKeypads = false hides only keypads")
     package.loaded["config"].WorldMapKeypads = true; frame()
 
+    -- A keypad already opened (Activated) turns grey and loses its name; remembered per world
+    do
+        local function color(img) return lastCall(img.__name, "SetColorAndOpacity").args[1] end
+        assert(color(kpBtn).R == 1, "unopened keypad orange")
+        local kp = MockObj("Button_Keypad_C /Game/Maps/Facility_Office1.Facility_Office1:PersistentLevel.Keypad_2", {
+            K2_GetActorLocation = function() return { X = 140, Y = 90, Z = 90 } end,   -- u = -90, v = 140
+            Activated = true })
+        World.keypads = { kp }
+        press("KEY_M"); press("KEY_M"); frames(2)   -- reopening scans the keypads
+        assert(visible(kpBtn) and color(kpBtn).R < 0.5, "opened keypad grey")
+        assert(not visible(kpTxt), "opened keypad has no name")
+        assert(visible(gkTxt) or color(created[ci + 19]).R == 1, "the other keypad stays orange")
+        local f = assert(io.open(tmp .. "/AbioticMap/keypads.lua"))
+        local kt = f:read("a"); f:close()
+        assert(kt:find('["-100,100,100"] = true', 1, true), "opened keypad saved: " .. kt)
+        World.keypads = {}   -- area unloaded: still known to be open
+        press("KEY_M"); press("KEY_M"); frames(2)
+        assert(color(kpBtn).R < 0.5, "opened keypad remembered while unloaded")
+        kp.Activated = false; World.keypads = { kp }   -- loaded and locked again
+        press("KEY_M"); press("KEY_M"); frames(2)
+        assert(color(kpBtn).R == 1 and visible(kpTxt), "locked keypad orange again")
+        World.keypads = nil
+    end
+
     -- Legend: a box in the map's bottom-left corner naming each colour; L toggles it
     local lgBg = created[ci + 25]
     local function legendRow(text)
@@ -805,9 +830,9 @@ do
     assert(visible(lgBg), "L shows it again")
 
     -- Key help: every map key listed in the top-right corner while the map is open
-    local khBg = created[ci + 46]
+    local khBg = created[ci + 48]
     local function keyRow(keys)
-        for j = ci + 47, ci + 47 + 2 * 12, 2 do
+        for j = ci + 49, ci + 49 + 2 * 12, 2 do
             if lastText(created[j]) == keys then return created[j], created[j + 1] end
         end
     end
