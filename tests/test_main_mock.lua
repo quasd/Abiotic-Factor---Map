@@ -44,6 +44,16 @@ do
 }]])
     f:close()
 end
+-- Quests: one with a sub-quest and a waypoint in Office 1, one with no waypoint.
+do
+    local f = assert(io.open(scripts .. "/quests.lua", "w"))
+    f:write([[return {
+    { row = "q_main", text = "Find the exit", start = "s_main", done = "d_main", subs = { "q_sub" }, spots = { { u = 200, v = 0, z = 100 } } },
+    { row = "q_sub", text = "Open the door", start = "s_sub", done = "d_sub" },
+    { row = "q_talk", text = "Talk to the boss", start = "s_talk", done = "d_talk" },
+}]])
+    f:close()
+end
 package.path = scripts .. "/?.lua;" .. package.path
 
 ------------------------------------------------------------------------------
@@ -219,6 +229,8 @@ local known = {
             for _, o in ipairs(others) do if not rawget(o, "__dead") then list[#list + 1] = o end end
             return { PlayerArray = { ForEach = function(_, fn)
                 for i, p in ipairs(list) do fn(i, { get = function() return { PawnPrivate = p } end }) end
+            end }, WorldFlags = { ForEach = function(_, fn)
+                for i, f in ipairs(World.flags or {}) do fn(i, { get = function() return { RowName = FNameMock(f) } end }) end
             end } }
         end,
     }),
@@ -909,9 +921,9 @@ do
     assert(visible(lgBg), "L shows it again")
 
     -- Key help: every map key listed in the top-right corner while the map is open
-    local khBg = created[ci + 56]
+    local khBg = created[ci + 58]
     local function keyRow(keys)
-        for j = ci + 57, ci + 57 + 2 * 12, 2 do
+        for j = ci + 59, ci + 59 + 2 * 12, 2 do
             if lastText(created[j]) == keys then return created[j], created[j + 1] end
         end
     end
@@ -1566,6 +1578,34 @@ do
         if m == "SetVisibility" or m == "SetPosition" or m == "SetSize" then widgetCalls = widgetCalls + 1 end
     end
     assert(widgetCalls == 0, "still map repeats widget calls: " .. widgetCalls)
+    press("KEY_M"); frame()
+end
+
+-- Quests: the active ones listed in the top-left, a star at the waypoint
+do
+    local function shownText(t)
+        for _, w in ipairs(created) do
+            if w.__class == "TextBlock" and visible(w) and (lastText(w) or ""):find(t, 1, true) then return w end
+        end
+    end
+    World.flags = { "s_main", "s_sub", "s_talk", "d_talk" }
+    press("KEY_M"); frames(2)
+    assert(shownText("Objectives"), "quest box shown as the map opens")
+    assert(shownText("Find the exit"), "active quest listed")
+    assert(shownText("\u{2022} Open the door"), "active sub-quest listed under it")
+    assert(not shownText("Talk to the boss"), "finished quest not listed")
+    local star
+    for _, w in ipairs(created) do
+        if w.__class == "Image" and visible(w) and tostring((lastCall(w.__name, "SetBrushFromTexture") or { args = { {} } }).args[1].__name):find("icon_star", 1, true) then star = w end
+    end
+    assert(star, "star at the quest waypoint")
+    World.flags = { "s_main", "d_main", "s_sub", "d_sub" }
+    frames(60)
+    assert(not shownText("Objectives") and not shownText("Find the exit"), "all done: no quest box")
+    assert(not visible(star), "all done: star hidden")
+    local logged
+    for _, l in ipairs(printed) do if l:find("active: q_main,q_sub", 1, true) then logged = true end end
+    assert(logged, "active quests logged")
     press("KEY_M"); frame()
 end
 

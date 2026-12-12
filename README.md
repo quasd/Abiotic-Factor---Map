@@ -9,6 +9,7 @@ Fan-made; not affiliated with Deep Field Games or Playstack.
 - **M** opens a zoomable, north-up map of the whole facility, centred on you.
 - Areas appear once you walk through them or pick up their paper map. Works in single player and as a multiplayer client.
 - Shows your bed, your dropped bag, NPCs and vendors you've met, waypoints (also in 3D), trams, weather stop buttons, recall stations and keypads with the Keypad Hacker tier.
+- Lists your active quest objectives in the top-left and stars the game's waypoint for each (where it has one).
 - Your position needs an Employee Locator. Other players show on the map and as nameplates.
 
 ## Install
@@ -51,7 +52,7 @@ Played on Linux. Windows install not yet confirmed; please report issues with `U
 ## Development
 
 - `tests/run.sh`: tests (needs lua5.4).
-- `tools/render_world_map.py` (`--uu 20`), `tools/tram_lines.py`, `tools/map_buttons.py`, `tools/npc_names.py`: regenerate map data; see `--help`.
+- `tools/render_world_map.py` (`--uu 20`), `tools/tram_lines.py`, `tools/map_buttons.py`, `tools/map_quests.py`, `tools/npc_names.py`: regenerate map data; see `--help`.
 - Design and research notes: [docs/NOTES.md](docs/NOTES.md).
 
 ## Licence

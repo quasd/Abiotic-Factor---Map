@@ -42,8 +42,8 @@ local Visited = LoadTableFile(VisitedPath)
 -- Tram tracks and stations (tools/tram_lines.py), drawn over the layers.
 local TramLines = LoadTableFile(ScriptDir .. "/tramlines.lua")
 local TRAM_COLOR = { R = 1, G = 0.72, B = 0.15, A = 0.9 }
-local STATION_PLATE = { R = 0.03, G = 0.05, B = 0.06, A = 0.85 }   -- behind tram station icons
-local TRAM_MARGIN = 1500   -- track this close to a revealed level's box is shown
+TramLines.plate = { R = 0.03, G = 0.05, B = 0.06, A = 0.85 }   -- behind tram station icons
+TramLines.margin = 1500   -- track this close to a revealed level's box is shown
 -- Useful buttons (tools/map_buttons.py): weather stop, vehicle and cart recall.
 local Buttons = LoadTableFile(ScriptDir .. "/buttons.lua")
 local BUTTON_COLOR = {
@@ -159,6 +159,11 @@ for key, t in pairs(LoadTableFile(NPC.path)) do
 end
 -- Keypads already opened, per world (see Keypads.Scan).
 local Keypads = { path = ModDir .. "/keypads.lua", worlds = {}, set = nil, logged = false }
+-- Quests (tools/map_quests.py): active while the quest's start flag is set and
+-- its completion flag is not. The flags are GameState.WorldFlags (one set per
+-- world, shared by all players). Functions with the map code.
+local Quests = { list = LoadTableFile(ScriptDir .. "/quests.lua"), active = {}, key = "",
+                 color = { R = 1, G = 0.82, B = 0.25, A = 1 }, MAX_ROWS = 8 }
 for wk, t in pairs(LoadTableFile(Keypads.path)) do
     if type(wk) == "string" and type(t) == "table" then
         local set = {}
@@ -1801,6 +1806,9 @@ function Legend.Rows()
           on = function() return NPC.Mode() ~= nil end },
         { shape = "icon", icon = Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase",
           color = NPC.vendorColor, text = "Vendor", on = function() return NPC.Mode() ~= nil end },
+        { shape = "icon", icon = Config.QuestIcon or "/Game/Textures/GUI/icon_star.icon_star", color = Quests.color,
+          text = "Quest objective (where the game has a waypoint)",
+          on = function() return Config.WorldMapQuests ~= false end },
         { shape = "diamond", color = WAYPOINT_COLOR,
           text = string.format("Waypoint (%s add, %s remove)", K(Config.Keys.Waypoint), K(Config.Keys.RemoveWaypoint)) },
         { shape = "bar", color = TRAM_COLOR, text = "Tram track",
@@ -1967,6 +1975,89 @@ function KeyHelp.Refresh(kh, halfW, halfH, size)
     kh.boxW, kh.boxH = boxW, boxH
 end
 
+-- Active quests from the world flags; a quest's active sub-quests follow it.
+function Quests.Update(pawn)
+    if Config.WorldMapQuests == false then Quests.active = {} return end
+    local flags, n = {}, 0
+    Find("/Script/Engine.Default__GameplayStatics"):GetGameState(pawn).WorldFlags:ForEach(function(_, e)
+        local s = ToStr(e:get())
+        if s then flags[s] = true; n = n + 1 end
+    end)
+    local byRow, parent = {}, {}
+    for _, q in ipairs(Quests.list) do
+        byRow[q.row] = q
+        for _, sub in ipairs(q.subs or {}) do parent[sub] = q.row end
+    end
+    local function on(q) return q and q.start and q.done and q.text ~= "" and flags[q.start] and not flags[q.done] end
+    local active, names = {}, {}
+    for _, q in ipairs(Quests.list) do
+        if on(q) and not (parent[q.row] and on(byRow[parent[q.row]])) then
+            active[#active + 1] = { q = q }
+            names[#names + 1] = q.row
+            for _, sub in ipairs(q.subs or {}) do
+                if on(byRow[sub]) then
+                    active[#active + 1] = { q = byRow[sub], sub = true }
+                    names[#names + 1] = sub
+                end
+            end
+        end
+    end
+    Quests.active = active
+    local key = table.concat(names, ",")
+    if key ~= Quests.key then
+        Quests.key = key
+        Log("quests: %d world flags; active: %s", n, key == "" and "none" or key)
+    end
+end
+
+-- The active quests in the map's top-left corner (rows made on first use).
+function Quests.Build(ui, clip)
+    local qb = { rows = {}, tree = ui.tree, clip = clip }
+    qb.bg = NewWidget("/Script/UMG.Image", ui.tree)
+    qb.bgSlot = Place(clip, qb.bg, 1100, 0, 0)
+    qb.bg:SetColorAndOpacity({ R = 0.012, G = 0.016, B = 0.02, A = 0.82 })
+    Show(qb.bg, false)
+    return qb
+end
+
+function Quests.Refresh(qb, halfW, halfH, size)
+    local lines = {}
+    if #Quests.active > 0 then lines[1] = { text = "Objectives", title = true } end
+    for _, a in ipairs(Quests.active) do
+        if #lines > Quests.MAX_ROWS then break end
+        lines[#lines + 1] = { text = (a.sub and "   \u{2022} " or "") .. a.q.text }
+    end
+    for i, ln in ipairs(lines) do
+        local r = qb.rows[i]
+        if not r then
+            r = { tb = NewWidget("/Script/UMG.TextBlock", qb.tree) }
+            r.slot = Place(qb.clip, r.tb, 1101, 0, 0.5)
+            r.slot:SetAutoSize(true)
+            qb.rows[i] = r
+        end
+        if r.text ~= ln.text then SetText(r.tb, ln.text); r.text = ln.text end
+        if r.size ~= size or r.title ~= ln.title then
+            StyleText(r.tb, size, ln.title, ln.title and Quests.color or Style.Text, JUSTIFY_LEFT)
+            r.size, r.title = size, ln.title
+        end
+    end
+    for i = 1, #qb.rows do Show(qb.rows[i].tb, i <= #lines) end
+    Show(qb.bg, #lines > 0)
+    qb.boxW, qb.boxH = nil, nil
+    if #lines == 0 then return end
+    local lineH = math.ceil(size * PT * LINE_H)
+    local pad = math.max(4, math.floor(size * 0.6))
+    local longest = 1
+    for _, ln in ipairs(lines) do longest = math.max(longest, utf8.len(ln.text) or #ln.text) end
+    local boxW = 2 * pad + math.ceil(longest * size * PT * GLYPH_W * 1.05)
+    local boxH = 2 * pad + #lines * lineH
+    local x0, y0 = -halfW + 6, -halfH + 6
+    State.Size(qb.bgSlot, boxW, boxH)
+    State.Pos(qb.bgSlot, x0, y0)
+    for i = 1, #lines do State.Pos(qb.rows[i].slot, x0 + pad, y0 + pad + (i - 0.5) * lineH) end
+    qb.boxW, qb.boxH = boxW, boxH
+end
+
 -- Widgets: a clipping canvas the size of the map, one image per layer and a
 -- name per sector. Built on first use.
 local function BuildWorld(ui)
@@ -2011,7 +2102,7 @@ local function BuildWorld(ui)
             img:SetRenderTransformAngle(ang)
             Show(img, false)
             w.tramSegs[#w.tramSegs + 1] = { img = img, slot = slot, u1 = u1, v1 = v1, u2 = u2, v2 = v2,
-                layers = WV.LayersAt(WorldLayers, WorldMap.uu, (u1 + u2) / 2, (v1 + v2) / 2, TRAM_MARGIN) }
+                layers = WV.LayersAt(WorldLayers, WorldMap.uu, (u1 + u2) / 2, (v1 + v2) / 2, TramLines.margin) }
         end
     end
     for _, st in ipairs(TramLines.stations or {}) do
@@ -2022,7 +2113,7 @@ local function BuildWorld(ui)
         if not icon then img:SetRenderTransformAngle(45) end
         Show(img, false)
         w.tramStations[#w.tramStations + 1] = { img = img, slot = slot, u = st[1], v = st[2], icon = icon,
-            layers = WV.LayersAt(WorldLayers, WorldMap.uu, st[1], st[2], TRAM_MARGIN) }
+            layers = WV.LayersAt(WorldLayers, WorldMap.uu, st[1], st[2], TramLines.margin) }
     end
     -- Buttons: the game's icon for the kind (a square if it cannot be loaded)
     -- and a short name beside it.
@@ -2078,10 +2169,12 @@ local function BuildWorld(ui)
         if st.icon then
             st.plate = NewWidget("/Script/UMG.Image", tree)
             st.plateSlot = Place(w.content, st.plate, 501)
-            st.plate:SetColorAndOpacity(STATION_PLATE)
+            st.plate:SetColorAndOpacity(TramLines.plate)
             Show(st.plate, false)
         end
     end
+    w.quests = Quests.Build(ui, w.clip)
+    w.questSpots = {}   -- quest waypoint widgets: made on first use (RefreshWorld)
     ui.world = w
     local L = State.layout
     if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
@@ -2239,8 +2332,15 @@ local function RefreshWorld(ui, pawn)
     -- Legend in the bottom-left corner; button names keep clear of it.
     local size = math.floor(Clamp(L.textSize, 8, 13))
     local boxSize = math.max(size - 2, 8)
+    -- Active quests (world flags) on opening and every 60th frame, before the box is laid out.
+    if State.tick % 60 == 1 then
+        local ok, err = State.Timed("quests", Quests.Update, pawn)
+        if not ok and not Quests.errLogged then Quests.errLogged = true; Log("quests: %s", tostring(err)) end
+    end
     KeyHelp.Refresh(w.keyHelp, halfW, halfH, boxSize)
-    Legend.Refresh(w.legend, halfW, halfH, boxSize, 2 * halfH - 18 - (w.keyHelp.boxH or 0))
+    Quests.Refresh(w.quests, halfW, halfH, boxSize)   -- top-left, above the legend
+    Legend.Refresh(w.legend, halfW, halfH, boxSize,
+        2 * halfH - 18 - math.max(w.keyHelp.boxH or 0, w.quests.boxH or 0))
     -- Names on the map shrink as you zoom out (down to 7 pt), so they do not crowd it.
     local zs = Clamp(math.sqrt((Config.WorldMapButtonLabelSpan or 9000) / span), 0.55, 1)
     local nameSize = math.max(7, math.floor(size * zs + 0.5))         -- sector names
@@ -2251,6 +2351,9 @@ local function RefreshWorld(ui, pawn)
     end
     if w.keyHelp.boxW then
         taken[#taken + 1] = { halfW - 6 - w.keyHelp.boxW, -halfH, halfW, -halfH + 6 + w.keyHelp.boxH }
+    end
+    if w.quests.boxW then
+        taken[#taken + 1] = { -halfW, -halfH, -halfW + 6 + w.quests.boxW, -halfH + 6 + w.quests.boxH }
     end
     local function free(x1, y1, x2, y2)
         for _, t in ipairs(taken) do
@@ -2451,6 +2554,53 @@ local function RefreshWorld(ui, pawn)
     for i = #bags + 1, #w.bags do
         Show(w.bags[i].img, false)
         Show(w.bags[i].tb, false)
+    end
+    -- Quest objectives: the game's waypoint of each active quest; like the bed,
+    -- kept at the edge when outside the view.
+    local nq = 0
+    local qsz = Clamp(L.mapW * 0.016, 14, 22)
+    for _, a in ipairs(Quests.active) do
+        for _, sp in ipairs(a.q.spots or {}) do
+            nq = nq + 1
+            local wg = w.questSpots[nq]
+            if not wg then
+                wg = {}
+                wg.img = NewWidget("/Script/UMG.Image", ui.tree)
+                local tex = FindOrLoad(Config.QuestIcon or "/Game/Textures/GUI/icon_star.icon_star")
+                if tex then wg.img:SetBrushFromTexture(tex, false) end
+                wg.img:SetColorAndOpacity(Quests.color)
+                wg.slot = Place(w.content, wg.img, 506)
+                wg.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
+                wg.tslot = Place(w.content, wg.tb, 1002, 0, 0.5)
+                wg.tslot:SetAutoSize(true)
+                w.questSpots[nq] = wg
+            end
+            local x, y = (sp.u - cu) * k, (sp.v - cv) * k
+            local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
+            x, y = Clamp(x, -halfW + qsz / 2, halfW - qsz / 2), Clamp(y, -halfH + qsz / 2, halfH - qsz / 2)
+            State.Size(wg.slot, qsz, qsz)
+            State.Pos(wg.slot, x, y)
+            local text = located and string.format("%s  %.0f m", a.q.text, math.sqrt((sp.u - pu) ^ 2 + (sp.v - pv) ^ 2) / 100)
+                or a.q.text
+            if wg.text ~= text then SetText(wg.tb, text); wg.text = text end
+            if wg.size ~= bsize then StyleText(wg.tb, bsize, true, LabelColor(Quests.color), nil, true); wg.size = bsize end
+            local left = x > 0   -- right half: name on the left, so long names stay in view
+            if wg.left ~= left then
+                Align(wg.tslot, wg.tb, left and 1 or 0, 0.5)
+                wg.left = left
+            end
+            State.Pos(wg.tslot, left and x - qsz / 2 - 2 or x + qsz / 2 + 2, y)
+            local op = inside and 1.0 or 0.5
+            if wg.op ~= op then
+                wg.img:SetRenderOpacity(op); wg.tb:SetRenderOpacity(op); wg.op = op
+            end
+            Show(wg.img, true)
+            Show(wg.tb, true)
+        end
+    end
+    for i = nq + 1, #w.questSpots do
+        Show(w.questSpots[i].img, false)
+        Show(w.questSpots[i].tb, false)
     end
     -- NPCs and vendors: an icon and the name, only inside the view.
     if State.tick % 30 == 8 then

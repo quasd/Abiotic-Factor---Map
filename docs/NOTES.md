@@ -103,6 +103,7 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - Stations: the root components of `TramSystem_Station_C`. Stacked lift stops within 3 m are merged.
   - In game: one tinted `Image` strip per segment, its angle fixed at build time, plus a 45°-turned square per station. Each piece shows when a layer whose box (grown by 15 m) contains it is revealed, or else the nearest layer.
   - Spline meshes are not used: they add stray pieces.
+- **Quests:** `tools/map_quests.py` reads `DT_Quests` (`QuestData`: text, `StartWorldFlag`, `CompletionWorldFlag`, `SubQuests`) and the `QuestWaypointMarker_C` actors (`QuestRow`) in the persistent `Facility` level. A quest is active when `AbioticGameState.WorldFlags` (replicated, per world) has its start flag and not its completion flag. 81 quests (no `tutorial_`), 47 with a waypoint; the others (e.g. talk-to quests) have none in the game.
 - **Buttons:** `tools/map_buttons.py` lists `Button_WeatherEnd_C`, `VehicleRecallStation_C` and `CartRecallButton_C` actors in `Facility*.umap`.
   - Position: the actor's root component (no `AttachParent`), moved by the level transform from `levels.tsv`.
   - The weather a button ends (`WeatherToEnd`, a `DT_WeatherEvents` row handle) is not parsed from the actor, because blueprint actor properties do not parse. Each level holds one such button, and its name table holds exactly one row name: MF West `RadLeak` (with `EndWeather_MFWestCraneRoom`), Office 3 `Fog` (with `Fog_Completed`).

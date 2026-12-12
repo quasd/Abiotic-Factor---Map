@@ -41,6 +41,10 @@ Config.WorldMapOpenedKeypads = false  -- false: keypads you have opened are left
 Config.WorldMapButtonLabelSpan = 9000  -- zoomed in this far (or more), recall and keypad names are shown in full; wider, briefly ("Hacker T3", "Vehicle")
 Config.WorldMapLegend = true        -- show the colour legend when the map opens (Keys.Legend toggles it)
 Config.WorldMapKeyHelp = true       -- list every map key in the map's top-right corner (false: main keys in the footer)
+-- Quest objectives: the active quests listed in the map's top-left corner, and
+-- the game's own waypoint for each (where it has one) on the map.
+Config.WorldMapQuests = true
+Config.QuestIcon = "/Game/Textures/GUI/icon_star.icon_star"
 -- Your bed (respawn point) on the facility map, with its distance. Its last
 -- seen spot is remembered in bed.lua, so it shows from anywhere.
 Config.WorldMapBed = true
