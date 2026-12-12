@@ -1257,6 +1257,12 @@ do
                 "Abiotic_PlayerCorpse_C", "Button_Keypad_C" }) do
             assert((scans[c] or 0) == 0, c .. " scanned " .. tostring(scans[c]) .. " times")
         end
+        -- Config.EngineSettings: set once with console commands
+        local cmds = {}
+        for _, c in ipairs(calls) do
+            if c.m == "ExecuteConsoleCommand" then cmds[#cmds + 1] = c.args[2] end
+        end
+        assert(#cmds == 8 and cmds[2] == "s.PriorityAsyncLoadingExtraTime 2", "engine settings: " .. table.concat(cmds, "; "))
         -- if it fails: FindAllOf, but at most every 10 s
         World.noActorList = true
         frames(150)

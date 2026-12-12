@@ -187,3 +187,7 @@ UE4SS registers its Lua LoadMap pre/post callbacks in `LuaMod::on_program_start`
 ## Crash right after joining a server: the game's own (not the mod)
 
 "Fatal error!" about a second after the loading screen hides when joining a dedicated server (seen 2026-12-11 and twice on 2026-12-12, about 1 in 4 joins). All three dumps: `EXCEPTION_ACCESS_VIOLATION writing 0x18` at the same place, `AbioticFactor-Win64-Shipping.exe+442d40c`, with `EOSSDK-Win64-Shipping.dll` frames on the stack and no UE4SS or Lua frames. The log line before it is always `FOnlineSessionEOS::StartLobbySearch ... LobbySearch_Find not successful ... EOS_NotFound`. The 2026-12-11 dump has no UE4SS.dll loaded at all, so the game crashes this way without UE4SS. Rejoining works.
+
+## Area loading hitches
+
+The game's `DefaultEngine.ini` lets streaming take up to ~25 ms a frame (`s.PriorityAsyncLoadingExtraTime=15` plus 5 + 5) and forces a full GC after each level streams out. Settings in the user `Engine.ini` are dropped by the game (file rewritten on exit, values never applied), so the mod sets lower values with console commands at start (`Config.EngineSettings`; log: `engine settings: name before -> after`).

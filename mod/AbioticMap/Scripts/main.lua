@@ -312,6 +312,26 @@ local function GetLocalPC()
     return nil
 end
 
+-- Config.EngineSettings, once per session. Must run on the game thread.
+function State.ApplyEngineSettings()
+    if State.engineSet or type(Config.EngineSettings) ~= "table" then return end
+    local pc = GetLocalPC()
+    if not pc then return end
+    State.engineSet = true
+    local ksl = Find("/Script/Engine.Default__KismetSystemLibrary")
+    local parts = {}
+    for _, e in ipairs(Config.EngineSettings) do
+        local name, value = e[1], e[2]
+        local before, after
+        pcall(function() before = ksl:GetConsoleVariableFloatValue(name) end)
+        local ok, err = pcall(function() ksl:ExecuteConsoleCommand(pc, name .. " " .. tostring(value), pc) end)
+        pcall(function() after = ksl:GetConsoleVariableFloatValue(name) end)
+        parts[#parts + 1] = ok and string.format("%s %s -> %s", name, tostring(before), tostring(after))
+            or string.format("%s failed: %s", name, tostring(err))
+    end
+    Log("engine settings: %s", table.concat(parts, ", "))
+end
+
 -- Loaded actors of a class. FindAllOf walks every object and stalls a frame;
 -- GameplayStatics.GetAllActorsOfClass only looks at that class.
 local Track = {
@@ -3136,6 +3156,9 @@ local function StartLoop()
     local every = math.max(1, math.floor(2000 / math.max(Config.UpdateIntervalMs, 1)))
     LoopAsync(Config.UpdateIntervalMs, function()
         n = n + 1
+        if not State.engineSet and (n - 1) % every == 0 then
+            ExecuteInGameThread(function() State.Timed("engine settings", State.ApplyEngineSettings) end)
+        end
         if State.visible then QueueRefresh()
         else
             if Plates.on or (Beacons.On() and #Waypoints > 0) then QueuePlates() end

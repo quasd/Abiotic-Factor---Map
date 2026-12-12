@@ -179,4 +179,19 @@ Config.LevelToMap = {
     { "Facility_Residence",   "Map_Residence" },
 }
 
+-- Engine settings set when the game starts. They spread the loading of the next
+-- area over more frames, so walking between areas hitches less; an area may
+-- appear a moment later. (The game drops these from Engine.ini.)
+-- false keeps the game's own values.
+Config.EngineSettings = {
+    { "s.AsyncLoadingTimeLimit", 3 },                       -- game: 5 ms per frame
+    { "s.PriorityAsyncLoadingExtraTime", 2 },               -- game: 15 ms extra
+    { "s.LevelStreamingActorsUpdateTimeLimit", 2 },         -- game: 5 ms
+    { "s.PriorityLevelStreamingActorsUpdateExtraTime", 0 }, -- game: 5 ms extra
+    { "s.LevelStreamingComponentsRegistrationGranularity", 2 },   -- game: 10
+    { "s.LevelStreamingComponentsUnregistrationGranularity", 2 }, -- game: 5
+    { "s.UnregisterComponentsTimeLimit", 0.5 },             -- game: 1 ms
+    { "s.ForceGCAfterLevelStreamedOut", 0 },                -- game: 1 (full GC after each area unloads)
+}
+
 return Config
