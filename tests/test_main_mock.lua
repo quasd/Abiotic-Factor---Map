@@ -1724,6 +1724,7 @@ do
     for _, l in ipairs(printed) do if l:find("sky light: stand-in added", 1, true) then logged = true end end
     assert(logged, "stand-in logged")
     assert(not lastCall("SkyLightComponent0", "SetVisibility"), "main light not touched")
+    assert(lastCall(copy.__name, "RecaptureSky"), "copy captured once")
     -- the game changes the light: the copy follows on the next tick, only once
     vis, main.Cubemap = false, cube2
     hooks[name]({ get = function() return thePC end })

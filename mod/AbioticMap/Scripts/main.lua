@@ -3634,6 +3634,11 @@ function State.SkyFix.Ensure()
         end
         owner:FinishAddComponent(comp, false, xf)
         f.comp = comp
+        -- A sky light only enters the scene once its cubemap is processed (captured);
+        -- a component added at run time is not captured by itself. One capture of
+        -- the cubemap; the main light is not touched.
+        local cap = pcall(function() comp:RecaptureSky() end)
+        if not cap then missed[#missed + 1] = "RecaptureSky" end
         State.SkyFix.Mirror()
         -- The copy is now the newest sky light, so it is the one drawn; it matches
         -- the main one. (Hiding and showing the main one to put it back on top
