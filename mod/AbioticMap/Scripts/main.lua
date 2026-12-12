@@ -194,6 +194,47 @@ local function Find(path)
     return nil
 end
 
+-- Live objects of a class. FindAllOf walks every object and stalls a frame, so
+-- it runs once per class, when the class is first loaded; after that UE4SS's
+-- construct hook (NotifyOnNewObject, which also reports subclasses) adds new ones.
+local Track = {
+    paths = {
+        Deployed_Furniture_Bed_ParentBP_C = "/Game/Blueprints/DeployedObjects/Furniture/Deployed_Furniture_Bed_ParentBP.Deployed_Furniture_Bed_ParentBP_C",
+        Abiotic_PlayerCorpse_C = "/Game/Blueprints/Characters/Abiotic_PlayerCorpse.Abiotic_PlayerCorpse_C",
+        NarrativeNPC_ParentBP_C = "/Game/Blueprints/Characters/NarrativeNPCs/NarrativeNPC_ParentBP.NarrativeNPC_ParentBP_C",
+        Button_Keypad_C = "/Game/Blueprints/Environment/Switches/Button_Keypad.Button_Keypad_C",
+    },
+    lists = {},             -- class -> { objs = address -> { o, name } }
+}
+function Track.Add(t, o)
+    local addr, name
+    pcall(function() addr = o:GetAddress(); name = o:GetFullName() end)
+    if addr and name and not name:find("Default__", 1, true) then t.objs[addr] = { o = o, name = name } end
+end
+-- The objects of class cls (short name) that still exist. Must run on the game thread.
+function Track.All(cls)
+    local t = Track.lists[cls]
+    if not t then t = { objs = {} }; Track.lists[cls] = t end
+    if not t.on then
+        -- No instances can exist before their class is loaded.
+        if not Find(Track.paths[cls]) then return {} end
+        t.on = true
+        local ok, err = pcall(NotifyOnNewObject, Track.paths[cls], function(o) Track.Add(t, o) end)
+        if not ok then Log("track %s: %s", cls, tostring(err)) end
+        local t0 = os.clock()
+        local all = FindAllOf(cls) or {}
+        for _, o in ipairs(all) do Track.Add(t, o) end
+        Log("track %s: %d found, scan took %.0f ms", cls, #all, (os.clock() - t0) * 1000)
+    end
+    local out = {}
+    for addr, e in pairs(t.objs) do
+        -- the name check catches a freed address reused by another object
+        local ok, same = pcall(function() return Valid(e.o) and e.o:GetFullName() == e.name end)
+        if ok and same then out[#out + 1] = e.o else t.objs[addr] = nil end
+    end
+    return out
+end
+
 -- Find an asset, loading it if necessary. Must run on the game thread.
 local function FindOrLoad(objectPath)
     local o = Find(objectPath)
@@ -594,7 +635,7 @@ function Bed.Own(pawn, scan)
     local ps, me = nil, PlayerName(pawn)
     pcall(function() ps = pawn.PlayerState end)
     local seen = false
-    for _, b in ipairs(FindAllOf(Bed.class) or {}) do
+    for _, b in ipairs(Track.All(Bed.class)) do
         if Valid(b) and not b:GetFullName():find("Default__", 1, true) then
             seen = true
             local owner, last
@@ -694,7 +735,7 @@ end
 -- Dropped bags that are loaded: { x, y, z, looted, mine }.
 function Bag.Corpses(pawn)
     local me, out = PlayerName(pawn), {}
-    for _, c in ipairs(FindAllOf(Bag.class) or {}) do
+    for _, c in ipairs(Track.All(Bag.class)) do
         if Valid(c) and not c:GetFullName():find("Default__", 1, true) then
             local l, looted, name
             pcall(function() l = c:K2_GetActorLocation() end)
@@ -821,7 +862,7 @@ end
 -- Loaded NPCs: { id, name, x, y, z, vendor, state, dead }.
 function NPC.Loaded()
     local out = {}
-    for _, a in ipairs(FindAllOf(NPC.class) or {}) do
+    for _, a in ipairs(Track.All(NPC.class)) do
         local full
         pcall(function() full = a:GetFullName() end)
         if Valid(a) and full and not full:find("Default__", 1, true) then
@@ -858,16 +899,10 @@ function NPC.Update(pawn, scan)
     NPC.n = NPC.n + 1
     local wt = NPC.worlds[key]
     if not wt then wt = {}; NPC.worlds[key] = wt end
-    -- FindAllOf walks every object (a frame hitch), so at most every 5 s.
-    local since = os.time() - (NPC.scannedAt or 0)
-    if not scan and since >= 0 and since < 5 then return end
-    NPC.scannedAt = os.time()
     local p
     pcall(function() local l = pawn:K2_GetActorLocation(); p = { x = l.X, y = l.Y, z = l.Z } end)
-    local t0 = os.clock()
     local loaded = NPC.Loaded()
     if not NPC.logged or scan then
-        Log("npcs: scan took %.0f ms", (os.clock() - t0) * 1000)
         NPC.logged = true
         local parts = {}
         for i, n in ipairs(loaded) do
@@ -1609,7 +1644,7 @@ function Keypads.Scan(pc)
     local set = Keypads.worlds[wk] or {}
     Keypads.worlds[wk], Keypads.set = set, set
     local doors, n = {}, 0   -- marker key -> any of its keypads opened
-    for _, a in ipairs(FindAllOf("Button_Keypad_C") or {}) do
+    for _, a in ipairs(Track.All("Button_Keypad_C")) do
         if Valid(a) and not a:GetFullName():find("Default__", 1, true) then
             local loc, act
             pcall(function() loc = a:K2_GetActorLocation() end)

@@ -61,7 +61,7 @@ local function MockObj(name, fields)
     return setmetatable(o, Obj)
 end
 Obj.__index = function(self, k)
-    if k == "IsValid" then return function(o) return not rawget(o, "__dead") end end
+    if k == "IsValid" then return function(o) return not rawget(o, "__dead") and not rawget(o, "__gone") end end
     if k == "GetFullName" then return function(s) return s.__name end end
     if k == "GetAddress" then return function(s) return s.__addr end end
     -- any other method: record and return a generic mock (e.g. canvas slot)
@@ -225,6 +225,32 @@ local known = {
     ["/Script/UMG.WidgetComponent"] = MockObj("Class /Script/UMG.WidgetComponent"),
     ["/Game/Blueprints/Characters/Abiotic_CharacterProgressionComponent.Abiotic_CharacterProgressionComponent_C"] = MockObj("Class Prog"),
 }
+-- Classes the mod tracks with NotifyOnNewObject; their objects are the World lists.
+local tracked = {
+    ["/Game/Blueprints/DeployedObjects/Furniture/Deployed_Furniture_Bed_ParentBP.Deployed_Furniture_Bed_ParentBP_C"] = "beds",
+    ["/Game/Blueprints/Characters/Abiotic_PlayerCorpse.Abiotic_PlayerCorpse_C"] = "corpses",
+    ["/Game/Blueprints/Characters/NarrativeNPCs/NarrativeNPC_ParentBP.NarrativeNPC_ParentBP_C"] = "npcs",
+    ["/Game/Blueprints/Environment/Switches/Button_Keypad.Button_Keypad_C"] = "keypads",
+}
+for path in pairs(tracked) do known[path] = MockObj("Class " .. path) end
+local newObjectHooks = {}   -- { list, fn, seen }
+NotifyOnNewObject = function(path, fn)
+    assert(tracked[path], "unexpected NotifyOnNewObject " .. path)
+    newObjectHooks[#newObjectHooks + 1] = { list = tracked[path], fn = fn, seen = {} }
+end
+-- Objects added to a World list are "constructed"; objects taken out are gone.
+local function construct()
+    for _, h in ipairs(newObjectHooks) do
+        local now = {}
+        for _, o in ipairs(World[h.list] or {}) do
+            now[o] = true
+            rawset(o, "__gone", nil)
+            if not h.seen[o] then h.fn(o) end
+        end
+        for o in pairs(h.seen) do if not now[o] then rawset(o, "__gone", true) end end
+        h.seen = now
+    end
+end
 local loadable = {}   -- assets that only exist after LoadAsset
 
 ------------------------------------------------------------------------------
@@ -304,10 +330,11 @@ local function flush()
     end
 end
 local function frame()
+    construct()
     for _, l in ipairs(loops) do l() end
     flush()
 end
-local function press(id) assert(binds[id], "no bind " .. id)(); flush() end
+local function press(id) construct(); assert(binds[id], "no bind " .. id)(); flush() end
 local function frames(n) for _ = 1, n do frame() end end
 
 local function lastCall(objPrefix, method)
@@ -1163,7 +1190,7 @@ do
         end
         local realTime, now = os.time, 2000000
         os.time = function(...) if select("#", ...) > 0 then return realTime(...) end return now end
-        local function step() now = now + 5; frames(30) end   -- NPC scans are 5 s apart
+        local function step() now = now + 5; frames(30) end
         local npcBase = #created   -- NPC widgets are made on first use
         local function shown()
             local out = {}
@@ -1189,8 +1216,6 @@ do
         step()
         assert(shown() == "", "NPCs not talked to are not shown: " .. shown())
         rawset(abe, "NarrativeState", 2)   -- FirstContactMade
-        frames(30)
-        assert(shown() == "", "no NPC rescan within 5 s: " .. shown())
         step()
         assert(shown() == "Abe", "NPC talked to is shown by its game name: " .. shown())
         -- standing next to the vendor counts as talking to it
@@ -1232,6 +1257,11 @@ do
         assert(shown() == "", "dead NPC forgotten: " .. shown())
         World.npcs = nil
         os.time = realTime
+        -- FindAllOf (a frame stall) runs once per class; NotifyOnNewObject does the rest
+        for _, c in ipairs({ "NarrativeNPC_ParentBP_C", "Deployed_Furniture_Bed_ParentBP_C",
+                "Abiotic_PlayerCorpse_C", "Button_Keypad_C" }) do
+            assert((scans[c] or 0) <= 1, c .. " scanned " .. tostring(scans[c]) .. " times")
+        end
     end
     local Cb = package.loaded["config"]
     Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: short names

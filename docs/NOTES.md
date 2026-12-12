@@ -74,7 +74,7 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
 ## Bed
 
 - `Abiotic_PlayerCharacter_C.CurrentBed` (a `Deployed_Furniture_Bed_ParentBP_C`) is the bed you respawn at; the save has it as `CurrentBed` in `AbioticCharacterSaveData`. The bed blueprint has `BedOwnerPlayerState`, `BedOwnerID` and `BedOwnerLastPlayerName` (from `tools/bp_schema.py` on the extracted blueprint).
-- The mod reads `CurrentBed`. If that is empty, every 5th check (10 s with the map closed) it runs `FindAllOf("Deployed_Furniture_Bed_ParentBP_C")` and takes the bed whose `BedOwnerPlayerState` is yours, or, with no owner state, whose `BedOwnerLastPlayerName` is your name.
+- The mod reads `CurrentBed`. If that is empty, every 5th check it looks through the loaded beds and takes the bed whose `BedOwnerPlayerState` is yours, or, with no owner state, whose `BedOwnerLastPlayerName` is your name.
 - A bed is only an actor while its level is loaded (and, for a client, while it is network-relevant). So the last seen spot is saved in `bed.lua`, keyed by world: `world:<GameInstance.ActiveWorldSaveName>` when `pc:HasAuthority()` (host or alone), else `server` (a client can't see the host's save name).
 - Forgetting: standing within 30 m (and 6 m in height) of the spot, with at least one bed actor found but none yours. Requiring a seen bed avoids forgetting it when the scan sees nothing at all.
 - Icon: the game's `/Game/Textures/GUI/Icons/icon_bed` (64x64 white glyph), tinted; loaded at runtime, not shipped.
@@ -139,6 +139,8 @@ The facility map (`render_world_map.py`), the tram lines and the buttons are gen
 **Unversioned property layout, as found:** each export starts with 4 zero bytes, then the fragment header (skip:7, hasZero:1, last:1, count:7). Schema indices run most-derived class first, then each super. This is the reverse of the order in which UE4SS writes the usmap. Bools take one byte. `BoxSphereBounds` is a property struct here, not a native one.
 
 ## Risks / unknowns (no in-game run yet)
+
+- Beds, bags, NPCs and keypads are tracked with `NotifyOnNewObject` (UE4SS calls it for subclasses too), after one `FindAllOf` per class when the class first loads. `FindAllOf` walks every object and caused visible stutter. Log lines `track <class>: N found` show the one-off scan; if markers stop updating, the hook isn't firing.
 
 1. The `WidgetBlueprintLibrary:Create` + root swap approach renders. If it doesn't, the log shows `overlay build error` or `overlay not built`.
 2. `LoadAsset` resolves the font and icon paths (the mod tries the object path, then the package path).
