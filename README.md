@@ -7,7 +7,7 @@ An in-game 2D map overlay for Abiotic Factor, built as a UE4SS Lua mod:
 - The mod draws the game's own map textures and icons. It ships no third-party images.
 
 Status: built and unit-tested offline (mocked UE4SS API). **Not yet verified in game.**
-Marker accuracy needs a short per-sector calibration in game, described below.
+Nine of the ten maps ship with a world→map calibration that was fitted automatically from the game's level data, so the arrow works without any setup. The Residences need a short calibration in game; any other map can be fine-tuned the same way (see below).
 
 ## Install
 
@@ -74,14 +74,16 @@ In multiplayer, other players in the sector you are viewing show up as green arr
 
 Keys, size, opacity and colours can be changed in `mod/AbioticMap/Scripts/config.lua`. Run `--mod-only` afterwards. If `M` clashes with a game binding, change `Config.Keys.Toggle`.
 
-## Calibration (once per sector)
+## Calibration (optional fine-tune)
 
-Each paper map is a top-down picture with its own scale, rotation and offset, so the mod needs a world→map transform for each sector. It fits a similarity transform (scale + rotation + translation) by least squares from at least 2 points. More points, spread far apart, give a better fit.
+Each paper map is a top-down picture with its own scale, rotation and offset, so the mod needs a world→map transform for each sector. `calibration_defaults.lua` ships one for every map except The Residences. They were fitted offline by registering each sector's floor geometry against the drawn floor plan (see `docs/NOTES.md`, "Automatic calibration"). They are usually within a few metres, roughly 3–10 map pixels.
+
+To correct a map in game, record your own points. **One point** keeps the automatic rotation and scale and only moves the map so that the point is exact, which is usually enough. **Two or more points** replace the automatic fit with a least-squares similarity (scale + rotation + translation) through your points. More points, spread far apart, give a better fit.
 
 1. Stand on a spot you can recognise on the paper map, such as a room corner, a door or a stair landing.
 2. Press `M`, then `F8`. Move the yellow cursor onto that spot on the map and press `Enter`.
-3. Walk to a second spot far from the first and repeat. With 2 points the arrow starts to follow you. Add 3–5 more to improve the fit; the status line shows the error (RMS, in pixels).
-4. Repeat for each sector. Points are saved immediately to
+3. Optionally walk to a second spot far from the first and repeat. With 2 or more points your own fit replaces the automatic one; add 3–5 to improve it. The status line shows the error (RMS, in pixels). `Del` removes your points and goes back to the automatic fit.
+4. Points are saved immediately to
    `…/Win64/ue4ss/Mods/AbioticMap/calibration_user.lua`.
 
 Please send that file back so the points can go into `calibration_defaults.lua` for everyone.

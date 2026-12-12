@@ -36,10 +36,18 @@ local DefaultPoints = LoadTableFile(ScriptDir .. "/calibration_defaults.lua")
 local UserPoints = LoadTableFile(UserCalibPath)
 local Transforms = {}
 
+-- Shipped defaults (calibration_defaults.lua, fitted offline) are the base.
+-- One user point shifts the default onto it; two or more replace it.
 local function RebuildTransform(row)
     local pts = UserPoints[row]
-    if not pts or #pts < 2 then pts = DefaultPoints[row] end
-    Transforms[row] = pts and Calib.Solve(pts) or nil
+    local def = DefaultPoints[row] and Calib.Solve(DefaultPoints[row]) or nil
+    if pts and #pts >= 2 then
+        Transforms[row] = Calib.Solve(pts)
+    elseif pts and #pts == 1 and def then
+        Transforms[row] = Calib.Shift(def, pts[1])
+    else
+        Transforms[row] = def
+    end
 end
 
 local MapsByRow, MapOrder = {}, {}
@@ -1025,8 +1033,16 @@ local function Refresh()
     local state, hints
     if State.calibrating then
         local n = row and UserPoints[row] and #UserPoints[row] or 0
-        local fit = (t and n >= 2) and string.format(", fit error %.1f px", t.rms) or ""
-        state = string.format("Calibration: %d points%s", n, fit)
+        local hasDefault = row and DefaultPoints[row] ~= nil
+        if n >= 2 then
+            state = string.format("Calibration: %d points, fit error %.1f px", n, t and t.rms or 0)
+        elseif n == 1 and hasDefault then
+            state = "Calibration: 1 point, shifts the automatic fit"
+        elseif hasDefault then
+            state = "Calibration: automatic fit (1 point shifts it, 2+ replace it)"
+        else
+            state = string.format("Calibration: %d point%s (need 2)", n, n == 1 and "" or "s")
+        end
         hints = string.format("Arrows move (Shift fine, Ctrl fast)   %s record   %s clear   %s done",
             K(Config.Keys.Record), K(Config.Keys.ClearPoints), K(Config.Keys.Calibrate))
         if row ~= State.detectedRow then

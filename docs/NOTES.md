@@ -58,6 +58,44 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_arrow_left` (the marker; it
 - Each calibrated sector's texture rectangle is mapped back to the world with `Calib.TexToWorld`, the inverse of the similarity. World points are rotated into the orientation of the first calibrated map in `Config.Maps` order, so that map's image is drawn unrotated. The bounding box of all sectors is then fitted, with proportions kept, into the same screen area as the single map. Every other sector image is rotated by `ref.angle - t.angle` and scaled by its own world size.
 - Player headings use `yaw + ref.angle`. Positions outside the area are clamped and dimmed (local player) or hidden (other players).
 
+## Automatic calibration
+
+`calibration_defaults.lua` is generated offline. No game file is changed and nothing runs in the game.
+
+**Pipeline** (the tools are in `tools/`; game data stays outside the repo):
+
+1. Extract the levels with retoc: `retoc to-legacy --no-shaders --no-script-objects --version UE5_4 -f "Maps/Facility_<Level>.umap" <Paks> <out>`. The persistent level `Facility.umap` is needed too.
+2. Get a `.usmap` schema with UE4SS's DumpUSMAP. The cooked packages are unversioned, so property values can only be decoded against it.
+3. Run `level_transforms.py <usmap> Facility.umap`. It prints every `LevelStreamingDynamic.LevelTransform`. The sector sublevels are not at the origin: Office1–3 are at (-12000, 12500), Labs is yawed 59°, Dam is yawed 270°, and so on. Runtime `GetActorLocation` includes this transform, so it has to be applied.
+4. Run `level_points.py <usmap> <Level>.umap` for each sector. It prints each StaticMeshComponent's mesh and its world transform, composed through `AttachParent`.
+5. Extract the referenced StaticMesh packages with retoc. `mesh_bounds.py` then reads `ExtendedBounds` (the local box) from each one.
+6. Run `fit_map_transform.py --meshes --bounds --levels --textures`. It keeps only flat slabs (floors and ceilings: thin axis pointing up, height under 1/4 of the width, under 40 m across), draws their top-down boxes, closes and fills the result into a floor-plan silhouette, and registers that against a mask of the map art.
+   - Mask: coloured pixels on the grey Office/Pens pages, or "not the page colour" on the dark render maps.
+   - Search: largest connected parts, holes filled.
+   - Score: `sum(silhouette * (2*mask - 1))`. This rewards covering the plan and penalises spilling outside it. The best translation for each angle and scale comes from one FFT cross-correlation.
+   - Angle: searched within ±30° of the map's north arrow (arrow tip direction + 90°). Without this prior, roughly symmetric plans (MF, Labs, Reactors) flipped.
+   - Refinement: 2° and 5% steps at half resolution, then 0.1° and 0.2% at full resolution.
+   - Output: three exact points per map.
+
+**Unversioned property layout, as found:** each export starts with 4 zero bytes, then the fragment header (skip:7, hasZero:1, last:1, count:7). Schema indices run most-derived class first, then each super. This is the reverse of the order in which UE4SS writes the usmap. Bools take one byte. `BoxSphereBounds` is a property struct here, not a native one.
+
+**Result:**
+
+| Map | Levels used | Angle | px/uu | IoU | Visual check |
+|---|---|---|---|---|---|
+| Office1 | Office1 | 98.1 | 0.0341 | 0.63 | plaza, tram, annex and NE wing on the lines; IoU is flat within ±3° |
+| Office2 | Office2 | 89.1 | 0.0332 | 0.60 | data farm and pool wing match; the SW wing is not in this level |
+| Office3 | Office3 | 91.4 | 0.0355 | 0.73 | good |
+| MF | MFWest, MFHQ, MFFoundry | 234.2 | 0.0295 | 0.61 | main corridors line up; looser, because MF slabs are large |
+| Pens | Pens | 351.2 | 0.0367 | 0.80 | very good |
+| Lab | Labs | 30.3 | 0.0294 | 0.47 | megalift shaft, Lens Epicentre and Control Center match |
+| Security | Security | 357.4 | 0.0517 | 0.84 | the map is a schematic, so this fit is approximate |
+| Dam | Dam, Dam_Central, Hydroplant, Lower, Waterfall | 84.2 | 0.0168 | 0.47 | arc, towers 1–4 and the security exit on the lines |
+| Reactors | Plant | 206.4 | 0.0246 | 0.66 | building outline matches |
+| Residence | – | – | – | – | no default: the art is too faint and has no north arrow |
+
+IoU is limited by parts drawn on a map that live in another level, and by level parts the map leaves out. It is not a direct error measure. From the score's flatness and the overlays, the expected error is about 3–10 map pixels, which is 1–3 m in the office sectors. One recorded point (F8, Enter) removes the offset part of that error.
+
 ## Risks / unknowns (no in-game run yet)
 
 1. The `WidgetBlueprintLibrary:Create` + root swap approach renders. If it doesn't, the log shows `overlay build error` or `overlay not built`.

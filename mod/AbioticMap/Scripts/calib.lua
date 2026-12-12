@@ -55,6 +55,17 @@ function Calib.TexToWorld(t, u, v)
     return r, i
 end
 
+-- Copy of t moved so world (p.x, p.y) lands exactly on texture (p.u, p.v);
+-- rotation and scale are kept. Used to fine-tune a default with one point.
+function Calib.Shift(t, p)
+    local u, v = Calib.WorldToTex(t, p.x, p.y)
+    local s = {}
+    for k, val in pairs(t) do s[k] = val end
+    s.br, s.bi = t.br + (p.u - u), t.bi + (p.v - v)
+    s.rms = 0
+    return s
+end
+
 function Calib.HeadingOnMap(t, yaw)
     return yaw + t.angle
 end

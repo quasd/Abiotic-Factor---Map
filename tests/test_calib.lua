@@ -64,4 +64,26 @@ do
         assert(math.abs(u - p[1]) < 1e-6 and math.abs(v - p[2]) < 1e-6, "TexToWorld round trip")
     end
 end
+-- Shift keeps rotation and scale, moves one world point onto its pixel
+do
+    local t = assert(Calib.Solve({ { x = 0, y = 0, u = 100, v = 100 }, { x = 1000, y = 0, u = 100, v = 130 } }))
+    local s = Calib.Shift(t, { x = 500, y = 500, u = 50, v = 60 })
+    local u, v = Calib.WorldToTex(s, 500, 500)
+    near(u, 50, 1e-9, "shift u"); near(v, 60, 1e-9, "shift v")
+    near(s.angle, t.angle, 1e-9, "shift keeps angle"); near(s.scale, t.scale, 1e-9, "shift keeps scale")
+    assert(t.br == 100 and t.bi == 100, "shift does not modify the original")
+end
+
+-- shipped defaults: every map row has an exact 3-point similarity
+do
+    local defaults = assert(loadfile("mod/AbioticMap/Scripts/calibration_defaults.lua"))()
+    local n = 0
+    for row, pts in pairs(defaults) do
+        local t = assert(Calib.Solve(pts), row)
+        assert(t.rms < 0.2, row .. " defaults are not one similarity (rms " .. t.rms .. ")")
+        assert(t.scale > 0.005 and t.scale < 0.2, row .. " implausible scale")
+        n = n + 1
+    end
+    assert(n >= 9, "expected defaults for at least 9 maps, got " .. n)
+end
 print("test_calib: OK")
