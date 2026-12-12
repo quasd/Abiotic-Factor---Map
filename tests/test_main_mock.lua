@@ -843,6 +843,10 @@ do
     for keys, what in pairs(expect) do
         local kt, tt = keyRow(keys)
         assert(kt and visible(kt) and visible(tt) and lastText(tt) == what, "key help row: " .. keys)
+        for _, w in ipairs({ kt, tt }) do
+            local pv = lastCall(w.__name, "SetRenderTransformPivot")
+            assert(pv and pv.args[1].X == 0, "key help text scales from its left edge: " .. keys)
+        end
     end
     assert(visible(khBg), "key help box shown")
     local mapHost

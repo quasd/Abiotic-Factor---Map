@@ -590,11 +590,21 @@ local function NewWidget(classPath, outer)
 end
 
 -- Every child is anchored at the screen centre; positions are offsets from it.
+-- Text scaled with SetRenderScale (when SetFont is unusable) shrinks around its
+-- render pivot, so the pivot follows the slot alignment: a left-aligned text
+-- keeps its left edge where it was placed.
+local function Align(slot, child, alx, aly)
+    slot:SetAlignment({ X = alx, Y = aly })
+    pcall(function() child:SetRenderTransformPivot({ X = alx, Y = aly }) end)
+end
+
 local function Place(canvas, child, z, alx, aly)
     local slot = canvas:AddChildToCanvas(child)
     slot:SetZOrder(z or 0)
     slot:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } })
-    slot:SetAlignment({ X = alx or 0.5, Y = aly or 0.5 })
+    alx, aly = alx or 0.5, aly or 0.5
+    if alx == 0.5 and aly == 0.5 then slot:SetAlignment({ X = 0.5, Y = 0.5 })
+    else Align(slot, child, alx, aly) end
     return slot
 end
 
@@ -1721,7 +1731,7 @@ local function RefreshWorld(ui, pawn)
                         bt.size = bsize
                     end
                     if bt.left ~= left then
-                        bt.tslot:SetAlignment({ X = left and 1 or 0, Y = 0.5 })
+                        Align(bt.tslot, bt.tb, left and 1 or 0, 0.5)
                         bt.left = left
                     end
                     bt.tslot:SetPosition({ X = left and x - bs or x + bs, Y = y })
@@ -1758,7 +1768,7 @@ local function RefreshWorld(ui, pawn)
         if ww.size ~= bsize then StyleText(ww.tb, bsize, true, WAYPOINT_COLOR); ww.size = bsize end
         local left = x > halfW - 90   -- near the right edge: label on the left
         if ww.left ~= left then
-            ww.tslot:SetAlignment({ X = left and 1 or 0, Y = 0.5 })
+            Align(ww.tslot, ww.tb, left and 1 or 0, 0.5)
             ww.left = left
         end
         ww.tslot:SetPosition({ X = left and x - ws or x + ws, Y = y })
@@ -1791,7 +1801,7 @@ local function RefreshWorld(ui, pawn)
         if wb.size ~= bsize then StyleText(wb.tb, bsize, true, Bed.color); wb.size = bsize end
         local left = x > halfW - 90
         if wb.left ~= left then
-            wb.tslot:SetAlignment({ X = left and 1 or 0, Y = 0.5 })
+            Align(wb.tslot, wb.tb, left and 1 or 0, 0.5)
             wb.left = left
         end
         wb.tslot:SetPosition({ X = left and x - bsz / 2 - 2 or x + bsz / 2 + 2, Y = y })
