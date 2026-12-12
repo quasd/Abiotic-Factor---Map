@@ -14,6 +14,10 @@ slabs (as in the calibration fit); walls are thin upright boxes at least 2 m
 tall. A layer is a filled floor plan in its sector's tint, a lighter rim, the
 walls in pale grey and a soft dark halo, so layers can overlap.
 
+The persistent level ("Facility": tunnels, tram stations, halls between
+sectors) is split into connected floor parts, layers Facility#1.. with files
+Facility_partNN.png and `part = true`.
+
 Writes <out>/<Level>.png and <out>/../Scripts/worldmap.lua (layer placement,
 height range, sector row, label anchor per row).
 """
@@ -60,7 +64,8 @@ def classify(meshdir, bounds, level_tf):
     """level -> {'floor': [(quad, ztop)], 'wall': [quad]} in map coordinates
     (u = -Y, v = X); quads are 4x2 arrays (bottom face of the box)."""
     out = {}
-    for f in sorted(glob.glob(os.path.join(meshdir, 'Facility_*.tsv'))):
+    files = glob.glob(os.path.join(meshdir, 'Facility.tsv')) + glob.glob(os.path.join(meshdir, 'Facility_*.tsv'))
+    for f in sorted(files):
         lv = os.path.basename(f)[:-4]
         lrot, lt = level_tf.get(lv, (np.eye(3), np.zeros(3)))
         floors, walls = [], []
@@ -89,6 +94,71 @@ def classify(meshdir, bounds, level_tf):
         if floors:
             out[lv] = {'floor': floors, 'wall': walls}
     return out
+
+
+PART_GAP = 200.0       # persistent-level floors closer than this form one part
+PART_MIN_AREA = 20e4   # parts with less floor (cm^2) are dropped as strays
+
+
+def split_parts(geo, uu):
+    """The persistent level ("Facility") holds the connecting geometry: tunnels,
+    tram stations, halls between sectors. Split it into connected floor parts,
+    each its own layer, so the mod can reveal them one by one."""
+    q = np.concatenate([f[0] for f in geo['floor']])
+    lo = q.min(0) - 2 * PART_GAP
+    W, H = np.ceil((q.max(0) + 2 * PART_GAP - lo) / uu).astype(int)
+    m = Image.new('L', (W, H), 0)
+    d = ImageDraw.Draw(m)
+    for quad, _ in geo['floor']:
+        d.polygon([tuple(p) for p in (quad - lo) / uu], fill=255)
+    floor = np.asarray(m) > 0
+    lab, n = ndimage.label(ndimage.binary_dilation(floor, iterations=max(1, int(PART_GAP / uu))))
+
+    def part_of(quad):
+        c = ((quad.mean(0) - lo) / uu).astype(int)
+        return lab[min(max(c[1], 0), H - 1), min(max(c[0], 0), W - 1)]
+    parts = {}
+    for f in geo['floor']:
+        parts.setdefault(part_of(f[0]), {'floor': [], 'wall': []})['floor'].append(f)
+    for w in geo['wall']:
+        k = part_of(w[0])
+        if k in parts:
+            parts[k]['wall'].append(w)
+    area = ndimage.sum(floor, lab, range(n + 1)) * uu * uu
+    keep = [g for k, g in parts.items() if k and area[k] >= PART_MIN_AREA]
+    # stable order: west to east, then north to south
+    keep.sort(key=lambda g: tuple(np.round(np.concatenate([f[0] for f in g['floor']]).mean(0) / 1000)))
+    return keep
+
+
+NEAR_DIST = 300.0      # a part touches a level when their floors come this close
+NEAR_DZ = 600.0        # ... and their height ranges overlap within this
+
+
+def near_levels(layers, masks, uu):
+    """part level -> streamed levels whose floor it touches (the mod reveals a
+    part with them)."""
+    res = {}
+    grow = max(1, int(NEAR_DIST / uu))
+    for lv, _, lo, W, H, zlo, zhi, _ in layers:
+        if not lv.startswith('Facility#'):
+            continue
+        fp = ndimage.binary_dilation(np.pad(masks[lv][0], grow), iterations=grow)
+        lo_p = lo - grow * uu
+        hits = []
+        for ov, _, olo, OW, OH, ozlo, ozhi, _ in layers:
+            if ov.startswith('Facility#') or ozlo - NEAR_DZ > zhi or zlo - NEAR_DZ > ozhi:
+                continue
+            fo = masks[ov][0]
+            dx, dy = np.round((olo - lo_p) / uu).astype(int)   # other mask's origin in part pixels
+            x0, y0 = max(dx, 0), max(dy, 0)
+            x1, y1 = min(dx + fo.shape[1], fp.shape[1]), min(dy + fo.shape[0], fp.shape[0])
+            if x1 <= x0 or y1 <= y0:
+                continue
+            if (fp[y0:y1, x0:x1] & fo[y0 - dy:y1 - dy, x0 - dx:x1 - dx]).any():
+                hits.append(ov)
+        res[lv] = sorted(hits)
+    return res
 
 
 def render_layer(geo, uu, hue):
@@ -145,11 +215,18 @@ def main():
     geo = classify(args.meshes, load_bounds(args.bounds), load_level_transforms(args.levels))
     os.makedirs(args.out, exist_ok=True)
     lua_path = args.lua or os.path.join(args.out, '..', 'Scripts', 'worldmap.lua')
-    layers, centroids = [], {}
+    layers, centroids, masks = [], {}, {}
+    items = []
     for lv, g in sorted(geo.items()):
+        if lv == 'Facility':
+            for k, part in enumerate(split_parts(g, args.uu), 1):
+                items.append(('Facility#%d' % k, 'Facility_part%02d' % k, part))
+        else:
+            items.append((lv, lv, g))
+    for lv, fname, g in items:
         row = row_for(lv)
         img, lo, (W, H), floor = render_layer(g, args.uu, ROW_HUE.get(row))
-        img.save(os.path.join(args.out, lv + '.png'), optimize=True)
+        img.save(os.path.join(args.out, fname + '.png'), optimize=True)
         z = np.array([f[1] for f in g['floor']])
         zlo, zhi = np.percentile(z, 5), np.percentile(z, 95)
         jj, ii = np.nonzero(floor.T)
@@ -158,17 +235,22 @@ def main():
             c[0] += (lo[0] + (jj.mean() + 0.5) * args.uu) * len(jj)
             c[1] += (lo[1] + (ii.mean() + 0.5) * args.uu) * len(jj)
             c[2] += len(jj)
-        layers.append((lv, row, lo, W, H, zlo, zhi))
+        layers.append((lv, row, lo, W, H, zlo, zhi, fname))
+        masks[lv] = (floor, lo)
         print('%-26s %-14s %5d x %-5d z %6.0f..%6.0f' % (lv, row or '-', W, H, zlo, zhi), file=sys.stderr)
+    near = near_levels(layers, masks, args.uu)
     out = ['-- Generated by tools/render_world_map.py from level geometry. Do not edit.',
            '-- Map frame: u = -Y, v = X (world units); a layer covers',
            '-- u0 .. u0 + w * uu, v0 .. v0 + h * uu.',
            'return {',
            '    uu = %g,' % args.uu,
            '    layers = {']
-    for lv, row, lo, W, H, zlo, zhi in layers:
-        out.append('        { level = "%s", row = %s, file = "%s.png", u0 = %.1f, v0 = %.1f, w = %d, h = %d, zmin = %.0f, zmax = %.0f },'
-                   % (lv, ('"%s"' % row) if row else 'nil', lv, lo[0], lo[1], W, H, zlo, zhi))
+    for lv, row, lo, W, H, zlo, zhi, fname in layers:
+        extra = ''
+        if lv in near:
+            extra = ', part = true, near = { %s }' % ', '.join('"%s"' % n for n in near[lv])
+        out.append('        { level = "%s", row = %s, file = "%s.png", u0 = %.1f, v0 = %.1f, w = %d, h = %d, zmin = %.0f, zmax = %.0f%s },'
+                   % (lv, ('"%s"' % row) if row else 'nil', fname, lo[0], lo[1], W, H, zlo, zhi, extra))
     out.append('    },')
     out.append('    labels = {')
     for row, (su, sv, n) in sorted(centroids.items()):
@@ -183,8 +265,8 @@ def main():
         PW = int(max(l[2][0] + l[3] * args.uu for l in layers) - pu) // int(args.uu) + 1
         PH = int(max(l[2][1] + l[4] * args.uu for l in layers) - pv) // int(args.uu) + 1
         canvas = Image.new('RGBA', (PW, PH), (16, 19, 22, 255))
-        for lv, row, lo, W, H, zlo, zhi in sorted(layers, key=lambda l: l[5]):
-            im = Image.open(os.path.join(args.out, lv + '.png'))
+        for lv, row, lo, W, H, zlo, zhi, fname in sorted(layers, key=lambda l: l[5]):
+            im = Image.open(os.path.join(args.out, fname + '.png'))
             canvas.alpha_composite(im, (int((lo[0] - pu) / args.uu), int((lo[1] - pv) / args.uu)))
         canvas.save(args.preview)
 

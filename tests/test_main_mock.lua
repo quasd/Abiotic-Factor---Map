@@ -17,7 +17,8 @@ do
     f:close()
 end
 -- A small facility map: Office 1 and 2 stacked (found / not found), the Lab
--- elsewhere and far below (no paper map).
+-- elsewhere and far below (no paper map), and two parts of the persistent
+-- level: one touching Office 1, one on its own.
 do
     local f = assert(io.open(scripts .. "/worldmap.lua", "w"))
     f:write([[return {
@@ -26,6 +27,8 @@ do
     { level = "Facility_Office1", row = "Map_Office1", file = "Facility_Office1.png", u0 = -1000, v0 = -1000, w = 200, h = 200, zmin = 0, zmax = 400 },
     { level = "Facility_Office2", row = "Map_Office2", file = "Facility_Office2.png", u0 = -1000, v0 = -1000, w = 200, h = 200, zmin = 600, zmax = 1000 },
     { level = "Facility_Lab", row = nil, file = "Facility_Lab.png", u0 = 3000, v0 = -1000, w = 200, h = 200, zmin = -2000, zmax = -1500 },
+    { level = "Facility#1", row = nil, file = "Facility_part01.png", u0 = -1000, v0 = 1000, w = 200, h = 100, zmin = 0, zmax = 400, part = true, near = { "Facility_Office1" } },
+    { level = "Facility#2", row = nil, file = "Facility_part02.png", u0 = 3000, v0 = 1000, w = 200, h = 100, zmin = 0, zmax = 400, part = true, near = {  } },
   },
   labels = { { row = "Map_Office1", u = 0, v = 0 }, { row = "Map_Office2", u = 0, v = 0 } },
 }]])
@@ -751,8 +754,8 @@ do
     end
     assert(ci, "facility map clip canvas built")
     local clip = created[ci]
-    local imgs = { created[ci + 1], created[ci + 2], created[ci + 3] }
-    local labels = { created[ci + 4], created[ci + 5] }
+    local imgs = { created[ci + 1], created[ci + 2], created[ci + 3], created[ci + 4], created[ci + 5] }
+    local labels = { created[ci + 6], created[ci + 7] }
     local ctitle
     -- the overlay may have been rebuilt by the earlier tests: use the newest set
     for i = #created, 1, -1 do
@@ -768,7 +771,9 @@ do
     assert(not visible(imgs[3]), "lab not visited: hidden")
     assert(visible(labels[1]) and lastText(labels[1]):find("Office"), "office1 label")
     assert(not visible(labels[2]), "office2 map not found: no label")
-    local seg1, seg2, station = created[ci + 6], created[ci + 7], created[ci + 8]
+    local seg1, seg2, station = created[ci + 8], created[ci + 9], created[ci + 10]
+    assert(visible(imgs[4]), "persistent part touching the found office1 shown")
+    assert(not visible(imgs[5]), "persistent part on its own hidden until visited")
     assert(visible(seg1), "track next to office1 shown")
     assert(not visible(seg2) and not visible(station), "track and station in the unvisited lab hidden")
     assert(lastCall(seg1.__name, "SetRenderTransformAngle").args[1] == 0, "horizontal track")
@@ -849,6 +854,20 @@ do
         if t and t:find("areas mapped") then st = t; break end
     end
     assert(st and st:find("3 of 3 areas mapped"), "status: " .. tostring(st))
+
+    -- Standing in the persistent level reveals the part you are in
+    World.level, World.loc = "Facility", { X = 1500, Y = -4000, Z = 100 }
+    frames(15)
+    assert(visible(imgs[5]), "persistent part revealed after standing in it")
+    f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
+    txt = f:read("a"); f:close()
+    assert(txt:find("Facility#2", 1, true), "part visit saved")
+    st = nil
+    for i = #created, 1, -1 do
+        local t = lastText(created[i])
+        if t and t:find("areas mapped") then st = t; break end
+    end
+    assert(st and st:find("3 of 3 areas mapped"), "parts are not counted as areas: " .. tostring(st))
 
     -- A label first shown later (its map found now) still gets the small font
     assert(not lastCall(labels[2].__name, "SetFont"), "hidden label not styled yet")

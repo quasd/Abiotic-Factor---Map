@@ -92,6 +92,24 @@ function W.LayersAt(layers, uu, u, v, margin)
     return hit
 end
 
+-- The persistent level ("Facility") is drawn as parts (layers with part =
+-- true, level "Facility#n"). Index of the part the player stands in: the
+-- smallest part box containing (u, v) whose height range (+-margin) holds z.
+function W.PartAt(layers, uu, u, v, z, margin)
+    margin = margin or 400
+    local best, bestA
+    for i, l in ipairs(layers) do
+        if l.part then
+            local a, b, c, d = W.Box(l, uu)
+            if u >= a and u <= c and v >= b and v <= d and z >= l.zmin - margin and z <= l.zmax + margin then
+                local area = (c - a) * (d - b)
+                if not bestA or area < bestA then best, bestA = i, area end
+            end
+        end
+    end
+    return best
+end
+
 -- Smallest and largest view span (world units across the map width).
 function W.SpanLimits(layers, uu)
     local u0, v0, u1, v1 = math.huge, math.huge, -math.huge, -math.huge

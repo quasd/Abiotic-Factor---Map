@@ -279,6 +279,14 @@ local function DetectSector(pawn)
     local level = LevelOf(obj)
     if level then
         State.level = level
+        -- facility map level: the persistent level is split into parts
+        State.worldLevel = level
+        if level == "Facility" then
+            local loc = pawn:K2_GetActorLocation()
+            local u, v = WV.ToMap(loc.X, loc.Y)
+            local i = WV.PartAt(WorldLayers, WorldMap.uu, u, v, loc.Z)
+            if i then State.worldLevel = WorldLayers[i].level end
+        end
         local row = RowForLevel(level)
         if row then
             State.detectedRow = row
@@ -1079,6 +1087,7 @@ local function ResetWorldState()
     if Valid(State.widget) then pcall(function() State.widget:RemoveFromParent() end) end
     State.widget, State.ui = nil, nil
     State.shownRow, State.shownOwned, State.detectedRow, State.level = nil, nil, nil, nil
+    State.worldLevel = nil
     State.owned, State.ownedKnown = {}, false
     State.calibrating = false
     State.tick = 0
@@ -1177,11 +1186,20 @@ local function MarkVisited(level)
     end
 end
 
+local LayerByLevel = {}
+for _, l in ipairs(WorldLayers) do LayerByLevel[l.level] = l end
+
 local function LayerRevealed(l)
     local mode = Config.WorldMapReveal or "visited"
     if mode == "all" then return true end
     if l.row and IsRevealed(l.row) then return true end
-    return mode == "visited" and Visited[l.level] == true
+    if mode == "visited" and Visited[l.level] == true then return true end
+    -- a part of the persistent level (tunnel, hall) shows with an area it touches
+    for _, name in ipairs(l.near or {}) do
+        local n = LayerByLevel[name]
+        if n and LayerRevealed(n) then return true end
+    end
+    return false
 end
 
 -- Layer PNG loaded at runtime (KismetRenderingLibrary.ImportFileAsTexture2D).
@@ -1291,7 +1309,7 @@ local function RefreshWorld(ui, pawn)
     local cu, cv = pu + State.panU, pv + State.panV
     local halfW, halfH = L.mapW / 2, L.mapH / 2
 
-    local arr = WV.Arrange(WorldLayers, uu, loc.Z, State.level)
+    local arr = WV.Arrange(WorldLayers, uu, loc.Z, State.worldLevel)
     local shown = 0
     local revealed = {}
     for i, l in ipairs(WorldLayers) do
@@ -1387,10 +1405,15 @@ local function RefreshWorld(ui, pawn)
     ShowPlayers(ui, shownPlayers, State.selfX, State.selfY)
 
     local K = KeyLabel
-    local revealedCount = 0
-    for i in ipairs(WorldLayers) do if revealed[i] then revealedCount = revealedCount + 1 end end
+    local revealedCount, areaCount = 0, 0   -- streamed levels; persistent-level parts are not counted
+    for i, l in ipairs(WorldLayers) do
+        if not l.part then
+            areaCount = areaCount + 1
+            if revealed[i] then revealedCount = revealedCount + 1 end
+        end
+    end
     local state = string.format("%d of %d areas mapped  \u{2022}  %d of %d maps found  \u{2022}  %.0f m across",
-        revealedCount, #WorldLayers, #OwnedRows(), #MapOrder, span / 100)
+        revealedCount, areaCount, #OwnedRows(), #MapOrder, span / 100)
     if shownPlayers > 0 then
         state = state .. string.format("  \u{2022}  %d other player%s", shownPlayers, shownPlayers == 1 and "" or "s")
     end
@@ -1437,7 +1460,7 @@ local function Refresh()
         UpdateLayout(false)
         State.owned, State.ownedKnown = ReadOwnedMaps(pawn)
         DetectSector(pawn)
-        MarkVisited(State.level)
+        MarkVisited(State.worldLevel)
         UpdateOthers(pawn)
     end
 
@@ -1796,7 +1819,7 @@ local function QueueExplore()
             local pawn = GetPawn()
             if pawn then
                 DetectSector(pawn)
-                MarkVisited(State.level)
+                MarkVisited(State.worldLevel)
             end
         end)
     end)

@@ -73,12 +73,13 @@ The mouse wheel normally switches your hotbar slot. While the map is open, the m
 
 ## Facility map
 
-The facility map is one seamless plan of the facility, built offline from the level geometry by `tools/render_world_map.py`. Floors are filled with a colour per sector, and walls are drawn light. It ships as one transparent PNG per streamed level (`worldmap/*.png`, about 1.6 MB) plus their placement in `Scripts/worldmap.lua`. The mod loads the PNGs at runtime.
+The facility map is one seamless plan of the facility, built offline from the level geometry by `tools/render_world_map.py`. Floors are filled with a colour per sector, and walls are drawn light. It ships as one transparent PNG per streamed level (`worldmap/*.png`, about 2.1 MB) plus their placement in `Scripts/worldmap.lua`. The mod loads the PNGs at runtime.
 
 - **What it shows** (`Config.WorldMapReveal`):
   - `"visited"` (default): sectors whose paper map you found, plus every level you have walked through. Visits are saved in `Mods/AbioticMap/visited.lua`; delete that file to reset.
   - `"found"`: found maps only.
   - `"all"`: everything.
+- **Connecting areas** (tunnels, tram stations, halls between sectors) belong to the game's persistent level. They are drawn in neutral grey and split into 45 parts. A part shows once you have stood in it, or when an area it touches is shown.
 - **Stacked floors:** the level you are in is drawn on top. Levels at your height are nearly opaque. Others are faint. Levels directly above or below yours (such as the office floors) are hidden.
 - **Tram:** tram tracks are drawn as amber lines and stations as white diamonds, wherever they run near a revealed area. Tunnels between areas belong to the nearest one. `Config.WorldMapTram = false` hides them.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
