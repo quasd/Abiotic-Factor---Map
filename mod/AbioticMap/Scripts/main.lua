@@ -3559,6 +3559,56 @@ function State.Sky.Hook()
     Log("sky watch: %s", ok and "hooked UpdateToNewEnvironmentFX" or ("cannot hook: " .. tostring(err)))
 end
 
+-- Area change hitch fix (Config.FixLightingScenarioLevels). Facility_Labs is saved as a
+-- lighting scenario level (ULevel.bIsLightingScenario), although no map has built lighting.
+-- Each time such a streamed level is shown or hidden, the engine rebuilds every
+-- component's render state (FScene::OnLevelAdded/RemovedFromWorld ->
+-- UWorld::PropagateLightingScenarioChange; "Forcing update for all mesh draw commands:
+-- Disable SkyLight / Enable SkyLight" in the game log): a 100-650 ms frame.
+-- The engine reads the flag when the level has finished being added or is removed, so
+-- clearing it on the loaded level before then skips the rebuild. The persistent level
+-- keeps its flag. Per run: the level being made visible (one read), and a few streaming
+-- levels, round robin.
+State.LevelFix = { at = 1, per = 8, named = {}, nextTry = 0 }
+
+function State.LevelFix.Clear(world, lv)
+    if not Valid(lv) or lv.bIsLightingScenario ~= true then return end
+    if SameObject(lv, world.PersistentLevel) then return end
+    local name = LevelOf(lv) or tostring(lv:GetFullName())
+    lv.bIsLightingScenario = false
+    if lv.bIsLightingScenario ~= false then
+        State.LevelFix.off = true
+        Log("level fix: cannot clear the lighting scenario flag of %s, giving up", name)
+        return
+    end
+    if not State.LevelFix.named[name] then
+        State.LevelFix.named[name] = true
+        Log("level fix: cleared the lighting scenario flag of %s (no render rebuild when it shows or hides)", name)
+    end
+end
+
+function State.LevelFix.Run()
+    local F = State.LevelFix
+    if F.off or os.clock() < F.nextTry then return end
+    local pc = GetLocalPC()   -- none: FindAllOf next time, so wait a second
+    if not pc then F.nextTry = os.clock() + 1 return end
+    local world = pc:GetWorld()
+    if not Valid(world) then return end
+    F.Clear(world, world.CurrentLevelPendingVisibility)
+    local levels = world.StreamingLevels
+    local from = F.at
+    if from > levels:GetArrayNum() then from = 1 end
+    local to, k = from + F.per - 1, 0
+    levels:ForEach(function(_, elem)
+        k = k + 1
+        if k < from then return end
+        if k > to then return true end
+        local s = elem:get()
+        if Valid(s) then F.Clear(world, s.LoadedLevel) end
+    end)
+    F.at = to + 1
+end
+
 local function StartLoop()
     if State.loopStarted then return end
     State.loopStarted = true
@@ -3579,6 +3629,15 @@ local function StartLoop()
                 end
                 State.modMs = 0
             end, "hitch")
+        end
+        if Config.FixLightingScenarioLevels ~= false and not State.LevelFix.off then
+            GameThread(function()
+                local ok, err = State.Timed("level fix", State.LevelFix.Run)
+                if not ok and not State.LevelFix.errLogged then
+                    State.LevelFix.errLogged = true
+                    Log("level fix: %s", tostring(err))
+                end
+            end, "levelfix")
         end
         if not State.engineSet and (n - 1) % every == 0 then
             GameThread(function() State.Timed("engine settings", State.ApplyEngineSettings) end, "engine")
@@ -3997,7 +4056,8 @@ for _, st in ipairs(Steps) do
 end
 
 
-if Plates.on or Beacons.On() or (WorldOn() and (Config.WorldMapReveal or "visited") == "visited") then StartLoop() end
+if Plates.on or Beacons.On() or (WorldOn() and (Config.WorldMapReveal or "visited") == "visited")
+        or Config.FixLightingScenarioLevels ~= false then StartLoop() end
 
 Log("loaded: facility map %s (%d layers), %d paper maps tracked; toggle with %s, Ctrl+%s for diagnostics",
     WorldOn() and "on" or "off", #WorldLayers, #MapOrder, Config.Keys.Toggle, Config.Keys.Debug)

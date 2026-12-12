@@ -1689,6 +1689,50 @@ do
     assert(logged, "sky watch logs the change")
 end
 
+-- Lighting scenario levels: the flag is cleared on streamed levels (loaded or being
+-- shown), never on the persistent level; a few streaming levels per run, logged once.
+do
+    assert(package.loaded["config"].FixLightingScenarioLevels == true, "level fix on by default")
+    local function Level(name, flag)
+        return MockObj("Level /Game/Maps/" .. name .. "." .. name .. ":PersistentLevel", { bIsLightingScenario = flag })
+    end
+    local persistent = Level("Facility", true)
+    local labs, pending = Level("Facility_Labs", true), Level("Facility_Containment", true)
+    local streaming, visited = {}, 0
+    for i = 1, 30 do
+        streaming[i] = MockObj("LevelStreamingDynamic " .. i, { LoadedLevel = i == 25 and labs or (i % 3 == 0 and Level("Facility_Part" .. i, false) or Invalid) })
+    end
+    local world = MockObj("World /Game/Maps/Facility.Facility", {
+        PersistentLevel = persistent, CurrentLevelPendingVisibility = pending,
+        StreamingLevels = {
+            GetArrayNum = function() return #streaming end,
+            ForEach = function(_, fn)
+                for i, s in ipairs(streaming) do
+                    visited = visited + 1
+                    if fn(i, { get = function() return s end }) then break end
+                end
+            end,
+        },
+    })
+    rawset(currentPC, "GetWorld", function() return world end)
+    frame()
+    assert(pending.bIsLightingScenario == false, "level being shown cleared")
+    assert(labs.bIsLightingScenario == true, "only a few streaming levels per run")
+    assert(visited <= 9, "stops after its share: " .. visited)
+    frames(4)
+    assert(labs.bIsLightingScenario == false, "loaded streaming level cleared")
+    assert(persistent.bIsLightingScenario == true, "persistent level keeps its flag")
+    labs.bIsLightingScenario = true   -- reloaded
+    frames(4)
+    assert(labs.bIsLightingScenario == false, "cleared again")
+    local n = 0
+    for _, l in ipairs(printed) do
+        if l:find("level fix: cleared the lighting scenario flag of Facility_Labs", 1, true) then n = n + 1 end
+    end
+    assert(n == 1, "logged once per level: " .. n)
+    rawset(currentPC, "GetWorld", nil)
+end
+
 -- No refresh errors were logged
 for _, s in ipairs(printed) do
     assert(not s:find("error"), "logged error: " .. s)

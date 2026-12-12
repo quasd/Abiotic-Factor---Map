@@ -147,6 +147,12 @@ Config.UpdateIntervalMs = 33
 -- the mod itself took in them ("hitch: ~80 ms frame (mod 2 ms; area ...)").
 Config.HitchLogMs = 50
 
+-- Fix the stall when walking into or out of some areas (Cascade Labs next to the Pens):
+-- those levels are flagged as lighting scenarios, so showing or hiding them rebuilds
+-- all rendering at once. The mod clears the flag (no visual change: the game has no
+-- built lighting). false = leave the game as it is.
+Config.FixLightingScenarioLevels = true
+
 -- Diagnostic: log the game's sky light changes on area switches (UE4SS.log, "sky ...").
 Config.LogSkyLight = false
 
