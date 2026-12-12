@@ -1650,16 +1650,13 @@ end
 -- Sky light watch: logs the game's environment FX updates
 do
     local name = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:UpdateToNewEnvironmentFX"
-    assert(hooks[name] and postHooks[name], "sky watch hooked")
+    assert(hooks[name] and not postHooks[name], "sky watch hooked, pre-hook only")
     local light = { IsVisible = function() return true end, Intensity = 0.2 }
     local pc = { HasDynamicSkyboxActive = false, Global_SkyLight = { LightComponent = light } }
-    local ctx = { get = function() return pc end }
-    hooks[name](ctx)
-    pc.HasDynamicSkyboxActive, light.IsVisible = true, function() return false end
-    postHooks[name](ctx)
+    hooks[name]({ get = function() return pc end })
     local logged
     for _, l in ipairs(printed) do
-        if l:find("env fx #1 dynSky=false visible=true cube=none int=0.200 -> dynSky=true visible=false", 1, true) then logged = true end
+        if l:find("env fx #1 at dynSky=false visible=true cube=none int=0.200", 1, true) then logged = true end
     end
     assert(logged, "sky watch logs the change")
 end

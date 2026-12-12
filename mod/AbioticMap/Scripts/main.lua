@@ -3403,7 +3403,8 @@ end
 -- the game recreates the sky light ("Forcing update for all mesh draw commands:
 -- Disable SkyLight / Enable SkyLight" in the game log). The player controller's
 -- UpdateToNewEnvironmentFX sets its visibility (not HasDynamicSkyboxActive) and its
--- cubemap. Logs those calls; the hooks fire only on FX changes, not every frame.
+-- cubemap. Logs those calls; the hook fires only on FX changes, not every frame.
+-- No native hook on SkyLightComponent:SetCubemap: it crashed the game at boot (UE4SS 3.0.1).
 State.Sky = { pc = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:UpdateToNewEnvironmentFX",
     hooked = false, tries = 0, lines = 0, dropped = 0, window = 0, calls = 0 }
 
@@ -3438,29 +3439,13 @@ end
 function State.Sky.Hook()
     if State.Sky.hooked or State.Sky.tries >= 5 or Config.LogSkyLight ~= true or not GetLocalPC() then return end
     State.Sky.tries = State.Sky.tries + 1
+    -- pre-hook only (like the mod's other hooks): each call logs the state the last one left
     local ok, err = pcall(RegisterHook, State.Sky.pc, function(ctx)
         State.Sky.calls = State.Sky.calls + 1
-        local s = State.Sky.State(ctx:get())
-        -- no post-hook since the last call: log the state this call starts from
-        if State.Sky.before then State.Sky.Log("env fx #%d starts at %s", State.Sky.calls, State.Sky.Str(s)) end
-        State.Sky.before = s
-    end, function(ctx)
-        local s = State.Sky.State(ctx:get())
-        local b = State.Sky.before or {}
-        State.Sky.before = nil
-        State.Sky.Log("env fx #%d %s -> %s", State.Sky.calls, State.Sky.Str(b), State.Sky.Str(s))
-    end)
-    local ok2, err2 = pcall(RegisterHook, "/Script/Engine.SkyLightComponent:SetCubemap", function(ctx, cube)
-        local c = ctx:get()
-        local new = "?"
-        pcall(function() local o = cube:get(); new = o and Valid(o) and o:GetFName():ToString() or "none" end)
-        local cur = "?"
-        pcall(function() cur = c.Cubemap and Valid(c.Cubemap) and c.Cubemap:GetFName():ToString() or "none" end)
-        if new ~= cur then State.Sky.Log("SetCubemap %s -> %s", cur, new) end
+        State.Sky.Log("env fx #%d at %s", State.Sky.calls, State.Sky.Str(State.Sky.State(ctx:get())))
     end)
     State.Sky.hooked = ok
-    Log("sky watch: %s; SetCubemap %s", ok and "hooked UpdateToNewEnvironmentFX" or ("cannot hook: " .. tostring(err)),
-        ok2 and "hooked" or tostring(err2))
+    Log("sky watch: %s", ok and "hooked UpdateToNewEnvironmentFX" or ("cannot hook: " .. tostring(err)))
 end
 
 local function StartLoop()
