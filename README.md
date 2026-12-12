@@ -82,6 +82,10 @@ The facility map is one seamless plan of the facility, built offline from the le
 - **Connecting areas** (tunnels, tram stations, halls between sectors) belong to the game's persistent level. They are drawn in neutral grey and split into 45 parts. A part shows once you have stood in it, or when an area it touches is shown.
 - **Stacked floors:** the level you are in is drawn on top. Levels at your height are nearly opaque. Others are faint. Levels directly above or below yours (such as the office floors) are hidden.
 - **Tram:** tram tracks are drawn as amber lines and stations as white diamonds, wherever they run near a revealed area. Tunnels between areas belong to the nearest one. `Config.WorldMapTram = false` hides them.
+- **Buttons:** useful buttons show as small squares in revealed areas:
+  - blue: the two weather stop buttons. "Ends Radiation leak" is in MF West (crane room); "Ends Fog" is in Office 3. Their names are always shown.
+  - green: the 10 vehicle recall stations and the cart recall button. Their names show when you zoom in (`Config.WorldMapButtonLabelSpan`).
+  - `Config.WorldMapButtons = false` hides them. Tram call buttons are not marked; they are at the tram stations.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
 - `Config.WorldMap = false` turns the facility map off. `Config.DefaultView = "sector"` opens the paper map first.
 
@@ -137,6 +141,8 @@ tools/extract_maps.sh /path/to/retoc   # optional: extract DT + map textures to 
 Rebuilding the facility map needs the level mesh dumps (mesh, location and axes per level) in the scratch format `render_world_map.py` reads. Run `python3 tools/render_world_map.py --help` for the inputs; `--uu 20` is the shipped resolution (20 cm per pixel).
 
 The tram overlay (`Scripts/tramlines.lua`) comes from the persistent level and the game's usmap mappings: `python3 tools/tram_lines.py Mappings.usmap Facility.umap --lua mod/AbioticMap/Scripts/tramlines.lua`. Without `--lua`, it prints the raw sampled points as TSV.
+
+The button markers (`Scripts/buttons.lua`) come from the streamed levels: `python3 tools/map_buttons.py Mappings.usmap <Maps folder> levels.tsv --lua mod/AbioticMap/Scripts/buttons.lua`. It finds `Button_WeatherEnd_C`, `VehicleRecallStation_C` and `CartRecallButton_C`, moves them by each level's transform and names the weather event from the level's `DT_WeatherEvents` row.
 
 ## What still needs testing in game
 

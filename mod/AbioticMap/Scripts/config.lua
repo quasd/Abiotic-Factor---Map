@@ -32,6 +32,8 @@ Config.WorldMapReveal = "visited"
 Config.WorldMapSpan = 12000         -- initial zoom: world units (cm) across the map
 Config.MouseWheelZoom = true        -- wheel zooms the open map (flips paper maps); your hotbar slot is put back
 Config.WorldMapTram = true          -- draw tram tracks and stations near revealed areas
+Config.WorldMapButtons = true       -- mark weather stop, vehicle and cart recall buttons in revealed areas
+Config.WorldMapButtonLabelSpan = 9000  -- recall button names show when the view is this narrow or less (weather names always)
 
 -- Overlay layout. The map keeps the textures' 2:1 aspect and is fitted to the
 -- viewport (in Slate units, so it follows the game's DPI scaling) inside a

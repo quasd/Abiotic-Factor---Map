@@ -90,6 +90,11 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - Stations: the root components of `TramSystem_Station_C`. Stacked lift stops within 3 m are merged.
   - In game: one tinted `Image` strip per segment, its angle fixed at build time, plus a 45°-turned square per station. Each piece shows when a layer whose box (grown by 15 m) contains it is revealed, or else the nearest layer.
   - Spline meshes are not used: they add stray pieces.
+- **Buttons:** `tools/map_buttons.py` lists `Button_WeatherEnd_C`, `VehicleRecallStation_C` and `CartRecallButton_C` actors in `Facility*.umap`.
+  - Position: the actor's root component (no `AttachParent`), moved by the level transform from `levels.tsv`.
+  - The weather a button ends (`WeatherToEnd`, a `DT_WeatherEvents` row handle) is not parsed from the actor, because blueprint actor properties do not parse. Each level holds one such button, and its name table holds exactly one row name: MF West `RadLeak` (with `EndWeather_MFWestCraneRoom`), Office 3 `Fog` (with `Fog_Completed`).
+  - Tram call (`Button_Tram_C`, `Button_TramRecall_C`) and `Button_VehicleRecall_C` instances in the persistent level are child-actor templates on trams and stations. They are skipped.
+  - In game: a square and a name per button. A button shows when its own level is revealed; one in the persistent level shows with the part that holds it (`WV.MarkerLayers`). Pressed state is not shown; `Activated` is only true while the weather event runs.
   - A few stations are off the drawn lines, for example the lift stations and one in the Labs.
 - **Limits:** multi-storey levels are flattened into one image. Splitting levels into height bands would fix that if it looks confusing.
 

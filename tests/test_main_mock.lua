@@ -41,6 +41,17 @@ do
     f:write([[return { lines = { { 0, 0, 2000, 0, 4000, 500 } }, stations = { { 4000, 500 } } }]])
     f:close()
 end
+-- Buttons: a vehicle recall in Office 1, a weather stop in the Lab and a cart
+-- recall in the persistent part on its own.
+do
+    local f = assert(io.open(scripts .. "/buttons.lua", "w"))
+    f:write([[return {
+    { u = 100, v = 100, z = 100, kind = "vehicle", level = "Facility_Office1" },
+    { u = 4100, v = -900, z = -1800, kind = "weather", level = "Facility_Lab", weather = "RadLeak" },
+    { u = 3100, v = 1050, z = 100, kind = "cart", level = "Facility" },
+}]])
+    f:close()
+end
 package.path = scripts .. "/?.lua;" .. package.path
 
 ------------------------------------------------------------------------------
@@ -780,6 +791,20 @@ do
     local a2 = lastCall(seg2.__name, "SetRenderTransformAngle").args[1]
     assert(math.abs(a2 - math.deg(math.atan(500, 2000))) < 1e-6, "sloped track angle " .. a2)
     assert(lastCall(station.__name, "SetRenderTransformAngle").args[1] == 45, "station diamond")
+    local vehBtn, vehTxt = created[ci + 11], created[ci + 12]
+    local wxBtn, wxTxt = created[ci + 13], created[ci + 14]
+    local cartBtn, cartTxt = created[ci + 15], created[ci + 16]
+    assert(visible(vehBtn) and visible(vehTxt), "vehicle recall in the found office1 shown")
+    assert(lastText(vehTxt) == "Vehicle recall", "vehicle label: " .. tostring(lastText(vehTxt)))
+    assert(not visible(wxBtn) and not visible(wxTxt), "weather button in the unvisited lab hidden")
+    assert(lastText(wxTxt) == "Ends Radiation leak", "weather label: " .. tostring(lastText(wxTxt)))
+    assert(not visible(cartBtn), "cart recall in the unvisited part hidden")
+    local Cb = package.loaded["config"]
+    Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: recall names hidden
+    assert(visible(vehBtn) and not visible(vehTxt), "recall label hidden when zoomed out")
+    press("KEY_PAGE_UP"); frame()
+    assert(visible(vehTxt), "recall label back when zoomed in")
+    press("KEY_PAGE_DOWN"); Cb.WorldMapButtonLabelSpan = nil; frame()
     local mapW = slotCall(clip, "SetSize").X
     local function size1() return slotCall(imgs[1], "SetSize").X end
     -- span clamps to the layers' extent: max(6000, 2 * 2000) * 1.05
@@ -835,6 +860,16 @@ do
     assert(txt:find("Facility_Lab", 1, true), "visit saved")
     assert(visible(seg2), "lab track shown after the visit")
     assert(visible(station), "lab station shown after the visit: mapH " .. slotCall(clip, "SetSize").Y)
+    assert(visible(wxBtn) and visible(wxTxt), "weather button shown after the visit")
+    do
+        local k = slotCall(clip, "SetSize").X / 6300
+        local p = slotCall(wxBtn, "SetPosition")
+        assert(math.abs(p.X - 100 * k) < 1e-6 and math.abs(p.Y - 100 * k) < 1e-6, "weather button position")
+        assert(slotCall(wxTxt, "SetPosition").X > p.X, "label to the right of its marker")
+    end
+    Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: recall names hidden
+    assert(visible(wxTxt), "weather name kept")
+    Cb.WorldMapButtonLabelSpan = nil
     do
         local mw = slotCall(clip, "SetSize").X
         local th = math.max(2, math.min(4, mw * 0.0025))
@@ -848,6 +883,9 @@ do
     Cfg.WorldMapTram = false; frame()
     assert(not visible(seg1) and not visible(station), "WorldMapTram = false hides the tram")
     Cfg.WorldMapTram = true; frame()
+    Cfg.WorldMapButtons = false; frame()
+    assert(not visible(wxBtn) and not visible(wxTxt), "WorldMapButtons = false hides the buttons")
+    Cfg.WorldMapButtons = true; frame()
     local st
     for i = #created, 1, -1 do
         local t = lastText(created[i])
@@ -859,6 +897,7 @@ do
     World.level, World.loc = "Facility", { X = 1500, Y = -4000, Z = 100 }
     frames(15)
     assert(visible(imgs[5]), "persistent part revealed after standing in it")
+    assert(visible(cartBtn) and lastText(cartTxt) == "Cart recall", "cart recall shown with its part")
     f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
     txt = f:read("a"); f:close()
     assert(txt:find("Facility#2", 1, true), "part visit saved")

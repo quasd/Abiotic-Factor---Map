@@ -48,6 +48,21 @@ local Visited = LoadTableFile(VisitedPath)
 local TramLines = LoadTableFile(ScriptDir .. "/tramlines.lua")
 local TRAM_COLOR = { R = 1, G = 0.72, B = 0.15, A = 0.9 }
 local TRAM_MARGIN = 1500   -- track this close to a revealed level's box is shown
+-- Useful buttons (tools/map_buttons.py): weather stop, vehicle and cart recall.
+local Buttons = LoadTableFile(ScriptDir .. "/buttons.lua")
+local BUTTON_COLOR = {
+    weather = { R = 0.35, G = 0.85, B = 1, A = 1 },
+    vehicle = { R = 0.75, G = 0.95, B = 0.45, A = 1 },
+    cart = { R = 0.75, G = 0.95, B = 0.45, A = 1 },
+}
+local WEATHER_NAMES = { RadLeak = "Radiation leak", Fog = "Fog", Blackout = "Blackout",
+    ColdSnap = "Cold snap", Spores = "Spores", BlackFog = "Black fog" }
+local function ButtonLabel(b)
+    if b.kind == "weather" then
+        return "Ends " .. (WEATHER_NAMES[b.weather] or b.weather or "weather")
+    end
+    return b.kind == "cart" and "Cart recall" or "Vehicle recall"
+end
 local function WorldOn() return Config.WorldMap ~= false and #WorldLayers > 0 end
 local UserPoints = LoadTableFile(UserCalibPath)
 local Transforms = {}
@@ -1269,6 +1284,21 @@ local function BuildWorld(ui)
         w.tramStations[#w.tramStations + 1] = { img = img, slot = slot, u = st[1], v = st[2],
             layers = WV.LayersAt(WorldLayers, WorldMap.uu, st[1], st[2], TRAM_MARGIN) }
     end
+    -- Buttons: a square marker and a short name beside it.
+    w.buttons = {}
+    for _, b in ipairs(Buttons) do
+        local img = NewWidget("/Script/UMG.Image", tree)
+        local slot = Place(w.clip, img, 502)
+        img:SetColorAndOpacity(BUTTON_COLOR[b.kind] or Style.Lit)
+        Show(img, false)
+        local tb = NewWidget("/Script/UMG.TextBlock", tree)
+        local tslot = Place(w.clip, tb, 1001, 0, 0.5)
+        tslot:SetAutoSize(true)
+        SetText(tb, ButtonLabel(b))
+        Show(tb, false)
+        w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b,
+            layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
+    end
     ui.world = w
     local L = State.layout
     if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
@@ -1363,8 +1393,32 @@ local function RefreshWorld(ui, pawn)
         Show(st.img, on)
     end
 
-    -- Sector names at their centre (found sectors only).
+    -- Buttons in revealed levels.
     local size = math.floor(Clamp(L.textSize, 8, 13))
+    local btnOn = Config.WorldMapButtons ~= false
+    local bs = Clamp(L.mapW * 0.008, 7, 11)
+    local bsize = math.max(size - 2, 8)
+    for _, bt in ipairs(w.buttons) do
+        local x, y = (bt.b.u - cu) * k, (bt.b.v - cv) * k
+        local on = btnOn and math.abs(x) < halfW and math.abs(y) < halfH and near(bt.layers)
+        if on then
+            bt.slot:SetSize({ X = bs, Y = bs })
+            bt.slot:SetPosition({ X = x, Y = y })
+        end
+        Show(bt.img, on)
+        local label = on and (bt.b.kind == "weather" or span <= (Config.WorldMapButtonLabelSpan or 9000))
+            and math.abs(x) < halfW - 80
+        if label then
+            if bt.size ~= bsize then
+                StyleText(bt.tb, bsize, false, BUTTON_COLOR[bt.b.kind] or Style.Lit)
+                bt.size = bsize
+            end
+            bt.tslot:SetPosition({ X = x + bs, Y = y })
+        end
+        Show(bt.tb, label)
+    end
+
+    -- Sector names at their centre (found sectors only).
     for _, lb in ipairs(w.labels) do
         local x, y = (lb.u - cu) * k, (lb.v - cv) * k
         local on = IsRevealed(lb.row) and math.abs(x) < halfW - 40 and math.abs(y) < halfH - 10

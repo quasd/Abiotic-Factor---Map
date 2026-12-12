@@ -110,6 +110,19 @@ function W.PartAt(layers, uu, u, v, z, margin)
     return best
 end
 
+-- Layers a fixed map marker (button) belongs to: its own streamed level, or
+-- for the persistent level the part holding it (else the nearest layer).
+function W.MarkerLayers(layers, uu, m)
+    if m.level and m.level ~= "Facility" then
+        for i, l in ipairs(layers) do
+            if l.level == m.level then return { i } end
+        end
+    end
+    local p = W.PartAt(layers, uu, m.u, m.v, m.z or 0)
+    if p then return { p } end
+    return W.LayersAt(layers, uu, m.u, m.v, 0)
+end
+
 -- Smallest and largest view span (world units across the map width).
 function W.SpanLimits(layers, uu)
     local u0, v0, u1, v1 = math.huge, math.huge, -math.huge, -math.huge
