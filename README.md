@@ -24,7 +24,7 @@ Players: [INSTALL.md](INSTALL.md) covers Windows, Linux and release zips. This s
 Requirements: Steam, Abiotic Factor on Proton, `curl`, `unzip` and `sha256sum` (part of coreutils, already installed on most systems). To install them:
 
 ```bash
-sudo pacman -S --needed curl unzip coreutils    # Arch, Manjaro, SteamOS (desktop mode)
+sudo pacman -S --needed curl unzip coreutils    # Arch, Manjaro
 sudo apt install curl unzip coreutils           # Debian, Ubuntu, Mint, Pop!_OS
 sudo dnf install curl unzip coreutils           # Fedora
 ```
