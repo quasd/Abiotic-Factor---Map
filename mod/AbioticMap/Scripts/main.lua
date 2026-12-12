@@ -325,10 +325,15 @@ local PagerSet = {}
 for _, r in ipairs(Config.PagerItems or {}) do PagerSet[r:lower()] = true end
 
 -- Row name of an inventory slot (FAbioticInventoryItemSlot), or nil if empty.
+-- The field that worked is tried first next time (a failed field costs an error).
+local SLOT_FIELDS = { "ItemDataTable", "ItemRowHandle", "ItemDataRow" }
 local function SlotRow(slot)
-    for _, f in ipairs({ "ItemDataTable", "ItemRowHandle", "ItemDataRow" }) do
+    for i, f in ipairs(SLOT_FIELDS) do
         local ok, s = pcall(function() return slot[f].RowName:ToString() end)
-        if ok and type(s) == "string" and s ~= "" and s ~= "None" then return s end
+        if ok and type(s) == "string" and s ~= "" and s ~= "None" then
+            if i > 1 then table.remove(SLOT_FIELDS, i); table.insert(SLOT_FIELDS, 1, f) end
+            return s
+        end
     end
     return nil
 end
@@ -368,22 +373,80 @@ local function PlayerName(pawn)
     return name
 end
 
+-- Player characters, from the game state's PlayerArray (cheap). FindAllOf
+-- walks every object in the engine and stalls a frame for tens of ms, so it
+-- is only a fallback, and then only every 20th update.
+local Roster = { updates = 0, pager = {}, turn = 0 }
+function Roster.Pawns(localPawn)
+    local pawns, ok = {}, false
+    pcall(function()
+        local GS = Find("/Script/Engine.Default__GameplayStatics")
+        GS:GetGameState(localPawn).PlayerArray:ForEach(function(_, elem)
+            ok = true
+            local p = elem:get().PawnPrivate
+            if Valid(p) then pawns[#pawns + 1] = p end
+        end)
+    end)
+    if ok then return pawns end
+    if not Roster.fallbackLogged then
+        Roster.fallbackLogged = true
+        Log("players: GameState.PlayerArray unreadable, scanning with FindAllOf now and then")
+    end
+    if Roster.updates % 20 ~= 1 then return nil end
+    pawns = {}
+    for _, p in ipairs(FindAllOf("Abiotic_PlayerCharacter_C") or {}) do
+        if Valid(p) and not p:GetFullName():find("Default__", 1, true) then pawns[#pawns + 1] = p end
+    end
+    return pawns
+end
+
+-- Does this character carry a pager locator? Other players' inventories are
+-- read one per update in turn (a newcomer at once), not all every time.
+function Roster.Pager(p, addr, due)
+    local known = Roster.pager[addr]
+    if known == nil or due then
+        known = HasPager(p)
+        Roster.pager[addr] = known
+    end
+    return known
+end
+
 -- Refresh the list of other player characters (polled, not every frame).
 local function UpdateOthers(localPawn)
-    State.selfPager = HasPager(localPawn)
+    Roster.updates = Roster.updates + 1
+    local pawns
+    if Config.ShowOtherPlayers then pawns = Roster.Pawns(localPawn) else pawns = {} end
+    local full = pawns ~= nil
+    if not full then   -- fallback scan not due: keep the list, drop players that left
+        local keep = {}
+        for _, o in ipairs(State.others) do if Valid(o.pawn) then keep[#keep + 1] = o end end
+        State.others = keep
+        pawns = {}
+    end
+    local list = { localPawn }
+    for _, p in ipairs(pawns) do
+        if not SameObject(p, localPawn) then list[#list + 1] = p end
+    end
+    Roster.turn = #list > 1 and Roster.turn % (#list - 1) + 2 or 0   -- one other player per update
+    local seen = {}
     local others = {}
-    if Config.ShowOtherPlayers then
-        for _, p in ipairs(FindAllOf("Abiotic_PlayerCharacter_C") or {}) do
-            if Valid(p) and not SameObject(p, localPawn) and not p:GetFullName():find("Default__", 1, true) then
-                local half = 88
-                pcall(function() half = p.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
-                if type(half) ~= "number" or half <= 0 then half = 88 end
-                others[#others + 1] = { pawn = p, name = PlayerName(p), pager = HasPager(p),
-                                        headZ = half + 25 }
-            end
+    for i, p in ipairs(list) do
+        local addr = p:GetAddress()
+        seen[addr] = true
+        local pager = Roster.Pager(p, addr, i == 1 or i == Roster.turn)   -- your own: every update
+        if i == 1 then
+            State.selfPager = pager
+        else
+            local half = 88
+            pcall(function() half = p.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
+            if type(half) ~= "number" or half <= 0 then half = 88 end
+            others[#others + 1] = { pawn = p, name = PlayerName(p), pager = pager, headZ = half + 25 }
         end
     end
-    State.others = others
+    if full then
+        for addr in pairs(Roster.pager) do if not seen[addr] then Roster.pager[addr] = nil end end
+        State.others = others
+    end
 end
 
 -- Bed ------------------------------------------------------------------------

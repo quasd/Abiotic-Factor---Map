@@ -190,6 +190,17 @@ local known = {
         GetViewportScale = function() return World.viewport.scale end,
     }),
     ["/Script/Engine.Default__KismetSystemLibrary"] = MockObj("Default__KismetSystemLibrary"),
+    -- Players come from GameState.PlayerArray; World.noPlayerArray forces the FindAllOf fallback
+    ["/Script/Engine.Default__GameplayStatics"] = MockObj("Default__GameplayStatics", {
+        GetGameState = function()
+            if World.noPlayerArray then error("no game state") end
+            local list = { pawn }
+            for _, o in ipairs(others) do if not rawget(o, "__dead") then list[#list + 1] = o end end
+            return { PlayerArray = { ForEach = function(_, fn)
+                for i, p in ipairs(list) do fn(i, { get = function() return { PawnPrivate = p } end }) end
+            end } }
+        end,
+    }),
     ["/Script/Engine.Default__KismetRenderingLibrary"] = MockObj("Default__KismetRenderingLibrary", {
         ImportFileAsTexture2D = function(_, owner, path)
             assert(owner, "import needs a world context")
@@ -221,7 +232,9 @@ LoadAsset = function(path)
     end
     return Invalid
 end
+local scans = {}   -- FindAllOf calls per class
 FindAllOf = function(cls)
+    scans[cls] = (scans[cls] or 0) + 1
     if cls == "PlayerController" then return { currentPC or pc } end
     if cls == "Deployed_Furniture_Bed_ParentBP_C" then return World.beds end
     if cls == "Abiotic_PlayerCharacter_C" then
@@ -421,6 +434,20 @@ Config.RequirePager = "both"
 World.selfEquip = { "trinket_friendfinder" }
 frames(15)
 assert(shownNames() == "Alice", "back to both")
+-- Players come from GameState.PlayerArray: no FindAllOf object scan (a frame stall) per update
+do
+    local before = scans["Abiotic_PlayerCharacter_C"] or 0
+    frames(90)
+    assert((scans["Abiotic_PlayerCharacter_C"] or 0) == before, "player list scanned with FindAllOf")
+    -- without a readable PlayerArray, FindAllOf is used, but only every 20th update
+    World.noPlayerArray = true
+    frames(15 * 40)
+    local n = (scans["Abiotic_PlayerCharacter_C"] or 0) - before
+    assert(n >= 1 and n <= 3, "fallback scans: " .. n)
+    assert(shownNames() == "Alice", "fallback still finds the players, got " .. shownNames())
+    World.noPlayerArray = nil
+    frames(15)
+end
 
 -- Walking through a level remembers it (Office 2: its paper map is not found)
 World.level = "Facility_Office2"
