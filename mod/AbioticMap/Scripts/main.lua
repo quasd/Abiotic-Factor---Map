@@ -333,10 +333,14 @@ function State.Timed(name, fn, ...)
         local p = top and State.prof
         if big and p and #p > 2 then
             p[#p + 1] = "end"; p[#p + 1] = t1
-            local parts = {}
-            for i = 1, #p - 2, 2 do
-                local d = (p[i + 3] - p[i + 1]) * 1000
-                if d >= 1 then parts[#parts + 1] = string.format("%s %.0f", p[i], d) end
+            local parts, sum, order = {}, {}, {}
+            for i = 1, #p - 2, 2 do   -- a section marked more than once is summed
+                local n = p[i]
+                if not sum[n] then order[#order + 1] = n; sum[n] = 0 end
+                sum[n] = sum[n] + (p[i + 3] - p[i + 1]) * 1000
+            end
+            for _, n in ipairs(order) do
+                if sum[n] >= 1 then parts[#parts + 1] = string.format("%s %.0f", n, sum[n]) end
             end
             detail = " (" .. table.concat(parts, ", ") .. ")"
         end
@@ -2739,6 +2743,7 @@ local function RefreshWorld(ui, pawn)
             seen[it.id] = true
             if not wg then
                 made = made + 1
+                State.Mark("npc new")
                 wg = {}
                 wg.img = NewWidget("/Script/UMG.Image", ui.tree)
                 wg.slot = Place(w.content, wg.img, 503)
@@ -2746,13 +2751,16 @@ local function RefreshWorld(ui, pawn)
                 wg.tslot = Place(w.content, wg.tb, 1002, 0, 0.5)
                 wg.tslot:SetAutoSize(true)
                 w.npcs[it.id] = wg
+                State.Mark("npc widgets")
             end
             if wg.vendor ~= e.vendor then
+                State.Mark("npc icon")
                 local tex = FindOrLoad(e.vendor and (Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase")
                     or (Config.NPCIcon or "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave"))
                 if tex then wg.img:SetBrushFromTexture(tex, false) end
                 wg.img:SetColorAndOpacity(e.vendor and NPC.vendorColor or NPC.color)
                 wg.vendor, wg.size = e.vendor, nil
+                State.Mark("npc widgets")
             end
             State.Size(wg.slot, nsz, nsz)
             State.CPos(wg.slot, x, y)
@@ -2762,8 +2770,10 @@ local function RefreshWorld(ui, pawn)
             end
             if wg.text ~= e.name then SetText(wg.tb, e.name); wg.text = e.name end
             if wg.size ~= bsize then
+                State.Mark("npc style")
                 StyleText(wg.tb, bsize, true, LabelColor(e.vendor and NPC.vendorColor or NPC.color), nil, true)
                 wg.size = bsize
+                State.Mark("npc widgets")
             end
             local left = x > halfW - 90
             if wg.left ~= left then
