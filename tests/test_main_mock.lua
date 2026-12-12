@@ -1,0 +1,273 @@
+-- Exercises Scripts/main.lua against a minimal mock of the UE4SS Lua API.
+-- It cannot prove the game accepts the calls, but it catches Lua runtime errors
+-- and checks the overlay / fog / calibration logic end to end.
+-- Run: lua5.4 tests/test_main_mock.lua   (from the repo root)
+
+local tmp = os.tmpname(); os.remove(tmp)
+assert(os.execute(string.format("mkdir -p %q && cp -r mod/AbioticMap %q/", tmp, tmp)))
+local scripts = tmp .. "/AbioticMap/Scripts"
+package.path = scripts .. "/?.lua;" .. package.path
+
+------------------------------------------------------------------------------
+-- Mock objects
+------------------------------------------------------------------------------
+local nextAddr = 1000
+local calls = {}      -- log of method calls: {obj=name, m=method, args}
+local function record(name, m, ...) calls[#calls + 1] = { obj = name, m = m, args = { ... } } end
+
+local Obj = {}
+local function MockObj(name, fields)
+    nextAddr = nextAddr + 1
+    local o = fields or {}
+    o.__name, o.__addr = name, nextAddr
+    return setmetatable(o, Obj)
+end
+Obj.__index = function(self, k)
+    if k == "IsValid" then return function() return true end end
+    if k == "GetFullName" then return function(s) return s.__name end end
+    if k == "GetAddress" then return function(s) return s.__addr end end
+    -- any other method: record and return a generic mock (e.g. canvas slot)
+    return function(s, ...)
+        record(rawget(s, "__name"), k, ...)
+        if k == "AddChildToCanvas" then return MockObj("CanvasPanelSlot") end
+        return nil
+    end
+end
+
+local Invalid = setmetatable({}, { __index = function(_, k)
+    if k == "IsValid" then return function() return false end end
+    error("method on invalid object: " .. k, 2)
+end })
+
+-- World state the test manipulates
+local World = {
+    loc = { X = 0, Y = 0, Z = 100 },
+    yaw = 0,
+    level = "Facility_Dam_Lower",
+    maps = { "Map_Dam", "Map_Office1" },
+}
+
+local function FNameMock(s) return { ToString = function() return s end } end
+
+local progression = MockObj("Abiotic_CharacterProgressionComponent_C /Game/Maps/Facility.Facility:PersistentLevel.Player.Prog", {
+    CurrentMaps = {
+        ForEach = function(_, fn)
+            for i, s in ipairs(World.maps) do fn(i, { get = function() return FNameMock(s) end }) end
+        end,
+    },
+})
+
+local floorComp = MockObj("floor")
+floorComp.GetFullName = function()
+    return string.format("StaticMeshComponent /Game/Maps/%s.%s:PersistentLevel.SM_Floor.StaticMeshComponent0", World.level, World.level)
+end
+
+local pawn = MockObj("Abiotic_PlayerCharacter_C /Game/Maps/Facility.Facility:PersistentLevel.Abiotic_PlayerCharacter_C_1", {
+    K2_GetActorLocation = function() return { X = World.loc.X, Y = World.loc.Y, Z = World.loc.Z } end,
+    GetComponentByClass = function() return progression end,
+    CharacterMovement = { CurrentFloor = { HitResult = { Component = { Get = function() return floorComp end } } } },
+})
+local pc = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:PersistentLevel.PC_1", {
+    IsLocalController = function() return true end,
+    GetControlRotation = function() return { Pitch = 0, Yaw = World.yaw, Roll = 0 } end,
+    Pawn = pawn,
+})
+
+local created = {}
+local function NewWidgetObj(className)
+    local w = MockObj(className .. "_" .. (#created + 1), { __class = className })
+    created[#created + 1] = w
+    return w
+end
+
+local hostWidget
+local WBL = MockObj("Default__WidgetBlueprintLibrary", {
+    Create = function(_, owner, cls, owningPlayer)
+        assert(owner == pc and owningPlayer == pc, "Create owner")
+        hostWidget = MockObj("W_TraderItem_Entry_Blank_C_0", { WidgetTree = MockObj("WidgetTree") })
+        return hostWidget
+    end,
+})
+
+local textures = {}
+local function Asset(path) textures[path] = textures[path] or MockObj("Texture2D " .. path); return textures[path] end
+
+local known = {
+    ["/Script/UMG.Default__WidgetBlueprintLibrary"] = WBL,
+    ["/Script/Engine.Default__KismetSystemLibrary"] = MockObj("Default__KismetSystemLibrary"),
+    ["/Script/UMG.CanvasPanel"] = MockObj("Class /Script/UMG.CanvasPanel", { __cls = "CanvasPanel" }),
+    ["/Script/UMG.Image"] = MockObj("Class /Script/UMG.Image", { __cls = "Image" }),
+    ["/Script/UMG.TextBlock"] = MockObj("Class /Script/UMG.TextBlock", { __cls = "TextBlock" }),
+    ["/Game/Blueprints/Characters/Abiotic_CharacterProgressionComponent.Abiotic_CharacterProgressionComponent_C"] = MockObj("Class Prog"),
+}
+local loadable = {}   -- assets that only exist after LoadAsset
+
+------------------------------------------------------------------------------
+-- UE4SS globals
+------------------------------------------------------------------------------
+StaticFindObject = function(path)
+    if known[path] then return known[path] end
+    if loadable[path] then return loadable[path] end
+    return Invalid
+end
+LoadAsset = function(path)
+    if path:find("^/Game/") then
+        local full = path:find("%.") and path or (path .. "." .. path:match("([^/]+)$"))
+        if full:find("W_TraderItem_Entry_Blank") then full = full:gsub("%.W_TraderItem_Entry_Blank$", ".W_TraderItem_Entry_Blank_C") end
+        loadable[full] = loadable[full] or Asset(full)
+        return loadable[full]
+    end
+    return Invalid
+end
+FindAllOf = function(cls)
+    if cls == "PlayerController" then return { pc } end
+    return nil
+end
+StaticConstructObject = function(cls, outer)
+    assert(cls and cls.__cls, "StaticConstructObject needs a class")
+    return NewWidgetObj(cls.__cls)
+end
+FText = function(s) return { text = s } end
+FName = function(s) return FNameMock(s) end
+Key = setmetatable({}, { __index = function(_, k) return "KEY_" .. k end })
+ModifierKey = setmetatable({}, { __index = function(_, k) return "MOD_" .. k end })
+
+local binds, loops, gameQueue, loadMapHooks = {}, {}, {}, {}
+RegisterKeyBind = function(k, a, b)
+    local mods, fn = nil, a
+    if b then mods, fn = a, b end
+    local id = k .. (mods and ("+" .. table.concat(mods, "+")) or "")
+    assert(not binds[id], "duplicate keybind " .. id)
+    binds[id] = fn
+end
+LoopAsync = function(ms, fn) loops[#loops + 1] = fn end
+ExecuteInGameThread = function(fn) gameQueue[#gameQueue + 1] = fn end
+RegisterLoadMapPostHook = function(fn) loadMapHooks[#loadMapHooks + 1] = fn end
+
+local printed = {}
+local realPrint = print
+print = function(s) printed[#printed + 1] = s; if os.getenv("VERBOSE") then realPrint((s:gsub("\n$", ""))) end end
+
+------------------------------------------------------------------------------
+-- Drive it
+------------------------------------------------------------------------------
+local function flush()
+    local guard = 0
+    while #gameQueue > 0 do
+        local q = gameQueue; gameQueue = {}
+        for _, fn in ipairs(q) do fn() end
+        guard = guard + 1
+        assert(guard < 100, "game thread queue does not settle")
+    end
+end
+local function frame()
+    for _, l in ipairs(loops) do l() end
+    flush()
+end
+local function press(id) assert(binds[id], "no bind " .. id)(); flush() end
+local function frames(n) for _ = 1, n do frame() end end
+
+local function lastCall(objPrefix, method)
+    for i = #calls, 1, -1 do
+        local c = calls[i]
+        if c.m == method and c.obj:find(objPrefix, 1, true) == 1 then return c end
+    end
+end
+local function widgetOfRole(idx) return created[idx] end
+local function lastText(w)
+    local c = lastCall(w.__name, "SetText")
+    return c and c.args[1].text
+end
+local function visible(w)
+    local c = lastCall(w.__name, "SetVisibility")
+    return c and c.args[1] == 3
+end
+
+dofile(scripts .. "/main.lua")
+assert(binds["KEY_M"], "toggle bound")
+assert(binds["KEY_F9+MOD_CONTROL"], "debug bound")
+
+-- Open the map in the Dam (map found, not calibrated)
+press("KEY_M")
+frames(2)
+assert(hostWidget, "host widget created")
+assert(hostWidget.WidgetTree.RootWidget and hostWidget.WidgetTree.RootWidget.__class == "CanvasPanel", "root replaced by canvas")
+assert(lastCall(hostWidget.__name, "AddToViewport"), "added to viewport")
+
+-- roles by creation order in BuildOverlay
+local root, bg, frameW, map, unknown = created[1], created[2], created[3], created[4], created[5]
+local marker = created[5 + 8 + 2 + 1]
+local title, status = created[5 + 8 + 2 + 2], created[5 + 8 + 2 + 3]
+assert(map.__class == "Image" and unknown.__class == "TextBlock" and title.__class == "TextBlock", "widget roles")
+local brush = lastCall(map.__name, "SetBrushFromTexture")
+assert(brush and brush.args[1].__name:find("Map_Dam.Map_Dam", 1, true), "Dam texture applied")
+assert(visible(map) and not visible(unknown), "map visible")
+assert(lastText(title):find("Hydroplant"), "title: " .. tostring(lastText(title)))
+assert(lastText(status):find("not calibrated"), "status: " .. tostring(lastText(status)))
+assert(not visible(marker), "no marker before calibration")
+
+-- Calibrate with two points
+press("KEY_F8")
+frame()
+World.loc = { X = 1000, Y = 2000, Z = 0 }
+press("KEY_LEFT_ARROW+MOD_CONTROL")   -- cursor 512-40 = 472
+press("KEY_RETURN")
+World.loc = { X = -4000, Y = 7000, Z = 0 }
+for _ = 1, 5 do press("KEY_RIGHT_ARROW+MOD_CONTROL") end -- 472 + 200 = 672
+press("KEY_DOWN_ARROW+MOD_CONTROL")   -- v 296
+press("KEY_RETURN")
+frames(1)
+assert(lastText(status):find("2 points"), "status after 2 points: " .. tostring(lastText(status)))
+local saved = assert(loadfile(tmp .. "/AbioticMap/calibration_user.lua"))()
+assert(#saved.Map_Dam == 2, "two points saved")
+assert(saved.Map_Dam[1].u == 472 and saved.Map_Dam[2].u == 672 and saved.Map_Dam[2].v == 296, "saved u/v")
+
+-- Leave calibration; marker should sit exactly on the second recorded point
+press("KEY_F8")
+World.yaw = 90
+frames(1)
+assert(visible(marker), "marker visible after calibration")
+local pos = lastCall("CanvasPanelSlot", "SetPosition") -- last slot positioned is marker
+local W, H = 1500, 750
+local ex, ey = -W / 2 + 672 / 1024 * W, -H / 2 + 296 / 512 * H
+assert(math.abs(pos.args[1].X - ex) < 1e-6 and math.abs(pos.args[1].Y - ey) < 1e-6,
+    string.format("marker pos %.2f,%.2f expected %.2f,%.2f", pos.args[1].X, pos.args[1].Y, ex, ey))
+assert(lastCall(marker.__name, "SetRenderTransformAngle"), "marker rotated")
+
+-- Fog of war: Office 1 found, Office 2 not
+World.level = "Facility_Office2"
+frames(15)
+assert(lastText(title):find("Level 2"), "title office2")
+assert(not visible(map) and visible(unknown), "office2 hidden")
+assert(lastText(unknown):find("not found the map"), "fog text")
+assert(not visible(marker), "no marker in fog")
+
+-- Browsing only cycles found maps
+press("KEY_PAGE_DOWN"); frame()
+local t1 = lastText(title)
+press("KEY_PAGE_DOWN"); frame()
+local t2 = lastText(title)
+assert(t1 ~= t2 and (t1:find("Office Sector %- Level 1") or t2:find("Office Sector %- Level 1")), "browse: " .. t1 .. " / " .. t2)
+press("KEY_HOME"); frame()
+assert(lastText(title):find("Level 2"), "follow returns to current sector")
+
+-- Persistent-level floor keeps last sector; unmapped sub-level clears it
+World.level = "Facility"
+frames(15)
+assert(lastText(title):find("Level 2"), "persistent level keeps sector")
+World.level = "Facility_DarkFusion"
+frames(15)
+assert(lastText(title) == "Unknown area", "unmapped level")
+
+-- Diagnostics and close
+press("KEY_F9+MOD_CONTROL")
+press("KEY_M")
+assert(lastCall(hostWidget.__name, "RemoveFromParent"), "removed on close")
+
+-- No refresh errors were logged
+for _, s in ipairs(printed) do
+    assert(not s:find("error"), "logged error: " .. s)
+end
+
+os.execute(string.format("rm -rf %q", tmp))
+realPrint("test_main_mock: OK")

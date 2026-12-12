@@ -1,0 +1,74 @@
+-- AbioticMap configuration. Edit and restart the game (or hot-reload UE4SS mods).
+local Config = {}
+
+-- Hotkeys (names from UE4SS's Key table, e.g. "M", "F8", "PAGE_UP").
+Config.Keys = {
+    Toggle      = "M",        -- show / hide the map overlay
+    NextMap     = "PAGE_DOWN",-- while open: browse to the next found map
+    PrevMap     = "PAGE_UP",  -- while open: browse to the previous found map
+    FollowMe    = "HOME",     -- while open: jump back to the sector you are in
+    Calibrate   = "F8",       -- while open: toggle calibration mode
+    Record      = "RETURN",   -- calibration: record "I am standing here" point
+    ClearPoints = "DEL",      -- calibration: delete this map's recorded points
+    Debug       = "F9",       -- with Ctrl: write diagnostics to UE4SS.log
+}
+
+-- Fog of war: only show a sector's map once its paper map (pamphlet) has been
+-- picked up. The game records picked-up maps in
+-- Abiotic_CharacterProgressionComponent_C.CurrentMaps (the Journal's map tab).
+Config.RequireMapItem = true
+
+-- Overlay size in Slate units (UMG scales these with the game's DPI curve;
+-- 1500 x 750 fits a 1080p reference screen). The game's map textures are 2:1.
+Config.MapWidth = 1500
+Config.BackgroundOpacity = 0.55
+Config.MarkerSize = 34
+Config.MarkerColor = { R = 1.0, G = 0.15, B = 0.1, A = 1.0 }
+
+-- How often the marker is refreshed while the map is open (milliseconds).
+Config.UpdateIntervalMs = 33
+
+-- UMG host: UE4SS Lua cannot create a native UUserWidget (the class is
+-- abstract), so we instantiate this tiny game widget blueprint (an empty
+-- AbioticWidget containing one Spacer) and swap its root for our own canvas.
+Config.HostWidget = "/Game/Blueprints/Widgets/Trading/W_TraderItem_Entry_Blank.W_TraderItem_Entry_Blank_C"
+Config.MarkerTexture = "/Game/Textures/GUI/Icons/icon_arrow_left.icon_arrow_left"
+
+-- Map pamphlet rows, from the game's DT_MapPamphlets data table (FJournalMap:
+-- Sector, AssociatedLevel, MapImage). Texture paths are the game's own assets,
+-- loaded at runtime; no image files are shipped.
+Config.Maps = {
+    { Row = "Map_Office1",   Name = "Office Sector - Level 1",      Texture = "/Game/Models/Environment/Facility/T_Office1_Map.T_Office1_Map" },
+    { Row = "Map_Office2",   Name = "Office Sector - Level 2",      Texture = "/Game/Models/Environment/Facility/T_Office2_Map.T_Office2_Map" },
+    { Row = "Map_Office3",   Name = "Office Sector - Level 3",      Texture = "/Game/Models/Environment/Facility/T_Office3_Map.T_Office3_Map" },
+    { Row = "Map_MF",        Name = "Manufacturing West",           Texture = "/Game/Models/Environment/Facility/Map_MF.Map_MF" },
+    { Row = "Map_Pens",      Name = "Cascade Labs - Wildlife Pens", Texture = "/Game/Models/Environment/Facility/Map_Pens.Map_Pens" },
+    { Row = "Map_Lab",       Name = "Cascade Labs - Primary Containment", Texture = "/Game/Models/Environment/Facility/Map_Labs.Map_Labs" },
+    { Row = "Map_Security",  Name = "Defense Sector",               Texture = "/Game/Models/Environment/Facility/Map_Security.Map_Security" },
+    { Row = "Map_Dam",       Name = "Hydroplant / Cascade Reservoir", Texture = "/Game/Models/Environment/Facility/Map_Dam.Map_Dam" },
+    { Row = "Map_Reactors",  Name = "Cascade Reactors",             Texture = "/Game/Models/Environment/Facility/Map_Reactor.Map_Reactor" },
+    { Row = "Map_Residence", Name = "The Residences",               Texture = "/Game/Models/Environment/Facility/Map_ResidenceTerribleMap.Map_ResidenceTerribleMap" },
+}
+
+-- Which map belongs to the streamed level the player is standing in.
+-- Matched in order against the level package name (/Game/Maps/<Level>) of the
+-- floor under the player; first prefix that matches wins.
+Config.LevelToMap = {
+    { "Facility_Office1",     "Map_Office1" },
+    { "Facility_Office2",     "Map_Office2" },
+    { "Facility_Office3",     "Map_Office3" },
+    { "Facility_MF",          "Map_MF" },        -- MFWest, MFHQ, MFFoundry, MFMines, MFMaggot
+    { "Facility_Pens",        "Map_Pens" },
+    { "Facility_Labs",        "Map_Lab" },       -- Labs, Labs_Adjustment, Labs_Control
+    { "Facility_Containment", "Map_Lab" },
+    { "Facility_Security",    "Map_Security" },
+    { "Facility_Dam",         "Map_Dam" },       -- Dam, Dam_Central/_Hydroplant/_Lower/_Waterfall
+    { "Facility_Reservoir",   "Map_Dam" },
+    { "Facility_Plant",       "Map_Reactors" },
+    { "Facility_Residence",   "Map_Residence" },
+}
+
+-- Map texture pixel space used by calibration points (all game maps are 1024x512).
+Config.TextureSize = { X = 1024, Y = 512 }
+
+return Config
