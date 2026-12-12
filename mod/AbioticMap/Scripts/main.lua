@@ -301,8 +301,7 @@ local function GetLocalPC()
 end
 
 -- Loaded actors of a class. FindAllOf walks every object and stalls a frame;
--- GameplayStatics.GetAllActorsOfClass only looks at that class. FindAllOf is
--- used once per class to check it, and instead if it does not work.
+-- GameplayStatics.GetAllActorsOfClass only looks at that class.
 local Track = {
     paths = {
         Deployed_Furniture_Bed_ParentBP_C = "/Game/Blueprints/DeployedObjects/Furniture/Deployed_Furniture_Bed_ParentBP.Deployed_Furniture_Bed_ParentBP_C",
@@ -310,7 +309,7 @@ local Track = {
         NarrativeNPC_ParentBP_C = "/Game/Blueprints/Characters/NarrativeNPCs/NarrativeNPC_ParentBP.NarrativeNPC_ParentBP_C",
         Button_Keypad_C = "/Game/Blueprints/Environment/Switches/Button_Keypad.Button_Keypad_C",
     },
-    checked = {},           -- class -> true (GetAllActorsOfClass works) / false (use FindAllOf)
+    checked = {},           -- class -> count logged
 }
 function Track.Actors(cls)
     local c = Find(Track.paths[cls])
@@ -328,24 +327,27 @@ function Track.Actors(cls)
     return list
 end
 -- The loaded objects of class cls (short name). Must run on the game thread.
+-- FindAllOf also returns actors of unloaded areas not yet garbage collected,
+-- so it finds more; GetAllActorsOfClass is the right list when it works. If
+-- it fails, FindAllOf is used, at most every 10 s (the last list in between).
 function Track.All(cls)
-    if Track.checked[cls] == false then return FindAllOf(cls) or {} end
-    local t0 = os.clock()
     local list, err = Track.Actors(cls)
-    if Track.checked[cls] == nil and (list or err) then
-        local ms = (os.clock() - t0) * 1000
-        local all = FindAllOf(cls) or {}
-        local n = 0
-        for _, o in ipairs(all) do
-            if Valid(o) and not o:GetFullName():find("Default__", 1, true) then n = n + 1 end
+    if list then
+        if not Track.checked[cls] then
+            Track.checked[cls] = true
+            Log("track %s: %d loaded", cls, #list)
         end
-        Track.checked[cls] = list ~= nil and #list >= n
-        Log("track %s: GetAllActorsOfClass %s (%s of %d in %.2f ms)%s", cls,
-            Track.checked[cls] and "works" or "not usable, using FindAllOf",
-            list and #list or "error", n, ms, err and (": " .. tostring(err)) or "")
-        if not Track.checked[cls] then return all end
+        return list
     end
-    return list or {}
+    if not err then return {} end   -- class not loaded
+    Track.cache = Track.cache or {}
+    local c = Track.cache[cls]
+    if not c or os.time() - c.t >= 10 or os.time() < c.t then
+        if not c then Log("track %s: GetAllActorsOfClass failed, using FindAllOf every 10 s: %s", cls, tostring(err)) end
+        c = { t = os.time(), list = FindAllOf(cls) or {} }
+        Track.cache[cls] = c
+    end
+    return c.list
 end
 
 local function GetPawn()

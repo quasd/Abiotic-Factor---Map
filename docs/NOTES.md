@@ -140,7 +140,7 @@ The facility map (`render_world_map.py`), the tram lines and the buttons are gen
 
 ## Risks / unknowns (no in-game run yet)
 
-- Beds, bags, NPCs and keypads are listed with `GameplayStatics.GetAllActorsOfClass` (per-class, cheap). `FindAllOf` walks every object (~30 ms here) and caused stutter; it runs once per class to check, and is the fallback (log: `track <class>: GetAllActorsOfClass works/not usable`). `NotifyOnNewObject` crashed the game inside UE4SS (multiplayer client, 2026-12-12), so it is not used.
+- Beds, bags, NPCs and keypads are listed with `GameplayStatics.GetAllActorsOfClass` (per-class, cheap). `FindAllOf` walks every object (~30 ms here) and caused stutter; it also returns actors of unloaded areas not yet garbage collected (more of them with `s.ForceGCAfterLevelStreamedOut=0`). It is only a fallback, every 10 s. `NotifyOnNewObject` crashed the game inside UE4SS (multiplayer client, 2026-12-12), so it is not used.
 
 1. The `WidgetBlueprintLibrary:Create` + root swap approach renders. If it doesn't, the log shows `overlay build error` or `overlay not built`.
 2. `LoadAsset` resolves the font and icon paths (the mod tries the object path, then the package path).

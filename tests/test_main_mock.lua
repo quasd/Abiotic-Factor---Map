@@ -240,6 +240,7 @@ for path in pairs(tracked) do
 end
 known["/Script/Engine.Default__GameplayStatics"].GetAllActorsOfClass = function(_, ctx, cls, out)
     assert(ctx, "needs a world context")
+    if World.noActorList then error("GetAllActorsOfClass unavailable") end
     for _, o in ipairs(World[rawget(cls, "__list")] or {}) do
         if not rawget(o, "__dead") then out[#out + 1] = { get = function() return o end } end
     end
@@ -1251,11 +1252,16 @@ do
         World.npcs = nil
         os.time = realTime
         assert(maxTexImports == 1, "at most one layer PNG loaded per frame: " .. maxTexImports)
-        -- FindAllOf (a frame stall) runs once per class, to check GetAllActorsOfClass
+        -- no FindAllOf (a frame stall) while GetAllActorsOfClass works
         for _, c in ipairs({ "NarrativeNPC_ParentBP_C", "Deployed_Furniture_Bed_ParentBP_C",
                 "Abiotic_PlayerCorpse_C", "Button_Keypad_C" }) do
-            assert((scans[c] or 0) <= 1, c .. " scanned " .. tostring(scans[c]) .. " times")
+            assert((scans[c] or 0) == 0, c .. " scanned " .. tostring(scans[c]) .. " times")
         end
+        -- if it fails: FindAllOf, but at most every 10 s
+        World.noActorList = true
+        frames(150)
+        assert((scans["NarrativeNPC_ParentBP_C"] or 0) == 1, "fallback FindAllOf throttled: " .. tostring(scans["NarrativeNPC_ParentBP_C"]))
+        World.noActorList = nil
     end
     local Cb = package.loaded["config"]
     Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: short names
