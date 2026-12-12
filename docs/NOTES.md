@@ -71,6 +71,15 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - Overlaps: names are placed nearest first, each stacking one line higher if the spot above its head is taken.
 - Not tested in game: engine-drawn tags (`AddComponentByClass` from Lua, screen-space widget size and DPI), font outlines, the out-param form of `ProjectWorldLocationToScreen`, and whether held items or the other player's attachments make the wall test report false walls. `F7` hides nameplates if they misbehave.
 
+## Bed
+
+- `Abiotic_PlayerCharacter_C.CurrentBed` (a `Deployed_Furniture_Bed_ParentBP_C`) is the bed you respawn at; the save has it as `CurrentBed` in `AbioticCharacterSaveData`. The bed blueprint has `BedOwnerPlayerState`, `BedOwnerID` and `BedOwnerLastPlayerName` (from `tools/bp_schema.py` on the extracted blueprint).
+- The mod reads `CurrentBed`. If that is empty, every 5th check (10 s with the map closed) it runs `FindAllOf("Deployed_Furniture_Bed_ParentBP_C")` and takes the bed whose `BedOwnerPlayerState` is yours, or, with no owner state, whose `BedOwnerLastPlayerName` is your name.
+- A bed is only an actor while its level is loaded (and, for a client, while it is network-relevant). So the last seen spot is saved in `bed.lua`, keyed by world: `world:<GameInstance.ActiveWorldSaveName>` when `pc:HasAuthority()` (host or alone), else `server` (a client can't see the host's save name).
+- Forgetting: standing within 30 m (and 6 m in height) of the spot, with at least one bed actor found but none yours. Requiring a seen bed avoids forgetting it when the scan sees nothing at all.
+- Icon: the game's `/Game/Textures/GUI/Icons/icon_bed` (64x64 white glyph), tinted; loaded at runtime, not shipped.
+- Not tested in game: whether `CurrentBed` is replicated to clients, whether `FindAllOf` with the parent class also returns the bed subclasses (`Deployed_Furniture_Bed_Garden_Lounge` etc.), and `GetGameInstance(pc).ActiveWorldSaveName` as a string.
+
 ## Facility map
 
 - **Source:** each `Facility_*` streaming level's static mesh placements (mesh path, location, 3×3 axes) and mesh bounds, with level transforms applied.

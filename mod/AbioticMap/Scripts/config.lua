@@ -36,6 +36,10 @@ Config.WorldMapTram = true          -- draw tram tracks and stations near reveal
 Config.WorldMapButtons = true       -- mark weather stop, vehicle and cart recall buttons in revealed areas
 Config.WorldMapKeypads = true       -- mark keypads (clearance class and the Keypad Hacker that opens them) in revealed areas
 Config.WorldMapButtonLabelSpan = 9000  -- recall and keypad names show when the view is this narrow or less (weather names always)
+-- Your bed (respawn point) on the facility map, with its distance. Its last
+-- seen spot is remembered in bed.lua, so it shows from anywhere.
+Config.WorldMapBed = true
+Config.BedIcon = "/Game/Textures/GUI/Icons/icon_bed.icon_bed"
 
 -- Overlay layout. The map keeps the textures' 2:1 aspect and is fitted to the
 -- viewport (in Slate units, so it follows the game's DPI scaling) inside a

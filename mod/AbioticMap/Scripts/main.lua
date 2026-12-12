@@ -80,6 +80,20 @@ for _, wp in ipairs(LoadTableFile(WaypointsPath)) do
 end
 local MAX_WAYPOINTS = 50
 local WAYPOINT_COLOR = { R = 1, G = 0.35, B = 0.85, A = 1 }
+-- Your bed (respawn point). Its last seen spot is kept per world in
+-- <mod>/bed.lua, so it shows while its area is not loaded.
+local Bed = {
+    path = ModDir .. "/bed.lua",
+    spots = {},             -- world key -> { x, y, z }
+    color = { R = 1, G = 0.82, B = 0.35, A = 1 },
+    class = "Deployed_Furniture_Bed_ParentBP_C",
+    key = nil, n = 0,
+}
+for key, b in pairs(LoadTableFile(Bed.path)) do
+    if type(key) == "string" and type(b) == "table" and tonumber(b.x) and tonumber(b.y) then
+        Bed.spots[key] = { x = tonumber(b.x), y = tonumber(b.y), z = tonumber(b.z) or 0 }
+    end
+end
 local function ButtonKindOn(kind)
     if kind == "keypad" then return Config.WorldMapKeypads ~= false end
     return Config.WorldMapButtons ~= false
@@ -420,6 +434,94 @@ local function UpdateOthers(localPawn)
         end
     end
     State.others, State.otherRows = others, rows
+end
+
+-- Bed ------------------------------------------------------------------------
+function Bed.Save()
+    local f, err = io.open(Bed.path, "w")
+    if not f then
+        Log("cannot write %s: %s", Bed.path, tostring(err))
+        return
+    end
+    f:write("-- Last seen spot of your bed, per world (world location, cm). Delete to forget.\nreturn {\n")
+    local keys = {}
+    for key in pairs(Bed.spots) do keys[#keys + 1] = key end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local b = Bed.spots[key]
+        f:write(string.format("    [%q] = { x = %.0f, y = %.0f, z = %.0f },\n", key, b.x, b.y, b.z))
+    end
+    f:write("}\n")
+    f:close()
+end
+
+-- Which world we are in: the world save name when we host (or play alone);
+-- a client cannot see the host's save name, so all servers share "server".
+function Bed.WorldKey(pc)
+    local host = false
+    pcall(function() host = pc:HasAuthority() == true end)
+    if not host then return "server" end
+    local name
+    pcall(function()
+        local GS = Find("/Script/Engine.Default__GameplayStatics")
+        name = ToStr(GS:GetGameInstance(pc).ActiveWorldSaveName)
+    end)
+    if type(name) == "string" and name ~= "" then return "world:" .. name end
+    return "local"
+end
+
+-- Your bed actor if it is loaded. With scan, beds are searched for one you
+-- own when CurrentBed is empty; the second result says whether any bed was seen.
+function Bed.Own(pawn, scan)
+    local bed
+    pcall(function() bed = pawn.CurrentBed end)
+    if Valid(bed) then return bed, true end
+    if not scan then return nil, false end
+    local ps, me = nil, PlayerName(pawn)
+    pcall(function() ps = pawn.PlayerState end)
+    local seen = false
+    for _, b in ipairs(FindAllOf(Bed.class) or {}) do
+        if Valid(b) and not b:GetFullName():find("Default__", 1, true) then
+            seen = true
+            local owner, last
+            pcall(function() owner = b.BedOwnerPlayerState end)
+            if Valid(owner) then
+                if Valid(ps) and SameObject(owner, ps) then return b, true end
+            else
+                pcall(function() last = ToStr(b.BedOwnerLastPlayerName) end)
+                if last and last == me and me ~= "Player" then return b, true end
+            end
+        end
+    end
+    return nil, seen
+end
+
+-- Note where your bed is. Forget it when you stand near its spot (its area is
+-- loaded), beds are visible, and none of them is yours: it was removed.
+function Bed.Update(pawn, scan)
+    if Config.WorldMapBed == false then return end
+    local pc = GetLocalPC()
+    if not pc then return end
+    local key = Bed.WorldKey(pc)
+    Bed.key = key
+    Bed.n = Bed.n + 1
+    local bed, seen = Bed.Own(pawn, scan or Bed.n % 5 == 1)
+    local cur = Bed.spots[key]
+    if bed then
+        local l = bed:K2_GetActorLocation()
+        if not cur or (cur.x - l.X) ^ 2 + (cur.y - l.Y) ^ 2 + (cur.z - l.Z) ^ 2 > 50 ^ 2 then
+            Bed.spots[key] = { x = l.X, y = l.Y, z = l.Z }
+            Bed.Save()
+            Log("bed: at %.0f, %.0f, %.0f (%s)", l.X, l.Y, l.Z, key)
+        end
+    elseif seen and cur then
+        local l = pawn:K2_GetActorLocation()
+        if (cur.x - l.X) ^ 2 + (cur.y - l.Y) ^ 2 < 3000 ^ 2 and math.abs(cur.z - l.Z) < 600 then
+            Bed.spots[key] = nil
+            Bed.Save()
+            Log("bed: not found at its spot any more, forgotten (%s)", key)
+        end
+    end
 end
 
 -- Pager rule: "both" = we and they need a pager, "self" = only we, "off" = always.
@@ -1356,6 +1458,20 @@ local function BuildWorld(ui)
         w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b,
             layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
     end
+    -- Bed: the game's bed icon (a plain square if it cannot be loaded) and a label.
+    do
+        local img = NewWidget("/Script/UMG.Image", tree)
+        local tex = FindOrLoad(Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed")
+        if tex then img:SetBrushFromTexture(tex, false) end
+        img:SetColorAndOpacity(Bed.color)
+        local slot = Place(w.clip, img, 504)
+        Show(img, false)
+        local tb = NewWidget("/Script/UMG.TextBlock", tree)
+        local tslot = Place(w.clip, tb, 1002, 0, 0.5)
+        tslot:SetAutoSize(true)
+        Show(tb, false)
+        w.bed = { img = img, slot = slot, tb = tb, tslot = tslot }
+    end
     -- Waypoints get their widgets on first use (RefreshWorld). A small cross
     -- marks the view centre while panned: that is where P drops a waypoint.
     w.waypoints = {}
@@ -1528,6 +1644,35 @@ local function RefreshWorld(ui, pawn)
         Show(w.waypoints[i].img, false)
         Show(w.waypoints[i].tb, false)
     end
+    -- Bed: like a waypoint, kept at the edge when outside the view.
+    if State.tick % 30 == 1 then pcall(Bed.Update, pawn, State.tick == 1) end
+    local bed = Config.WorldMapBed ~= false and Bed.key and Bed.spots[Bed.key]
+    local wb = w.bed
+    if bed then
+        local bu, bv = WV.ToMap(bed.x, bed.y)
+        local bsz = Clamp(L.mapW * 0.016, 14, 22)
+        local x, y = (bu - cu) * k, (bv - cv) * k
+        local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
+        x, y = Clamp(x, -halfW + bsz / 2, halfW - bsz / 2), Clamp(y, -halfH + bsz / 2, halfH - bsz / 2)
+        wb.slot:SetSize({ X = bsz, Y = bsz })
+        wb.slot:SetPosition({ X = x, Y = y })
+        local text = string.format("Bed  %.0f m", math.sqrt((bu - pu) ^ 2 + (bv - pv) ^ 2) / 100)
+        if wb.text ~= text then SetText(wb.tb, text); wb.text = text end
+        if wb.size ~= bsize then StyleText(wb.tb, bsize, true, Bed.color); wb.size = bsize end
+        local left = x > halfW - 90
+        if wb.left ~= left then
+            wb.tslot:SetAlignment({ X = left and 1 or 0, Y = 0.5 })
+            wb.left = left
+        end
+        wb.tslot:SetPosition({ X = left and x - bsz / 2 - 2 or x + bsz / 2 + 2, Y = y })
+        local op = inside and 1.0 or 0.5
+        if wb.op ~= op then
+            wb.img:SetRenderOpacity(op); wb.tb:SetRenderOpacity(op); wb.op = op
+        end
+    end
+    Show(wb.img, bed and true or false)
+    Show(wb.tb, bed and true or false)
+
     local panned = State.panU ~= 0 or State.panV ~= 0
     Show(w.cross[1], panned)
     Show(w.cross[2], panned)
@@ -2090,16 +2235,24 @@ local function QueueRefresh()
 end
 
 -- While the map is closed: note the level the player is in every 2 s, so the
--- facility map can reveal visited areas.
+-- facility map can reveal visited areas, and where the bed is.
 local function QueueExplore()
     ExecuteInGameThread(function()
+        local pawn
         pcall(function()
-            local pawn = GetPawn()
-            if pawn then
+            pawn = GetPawn()
+            if pawn and (Config.WorldMapReveal or "visited") == "visited" then
                 DetectSector(pawn)
                 MarkVisited(State.worldLevel)
             end
         end)
+        if pawn then
+            local ok, err = pcall(Bed.Update, pawn)
+            if not ok and not Bed.errLogged then
+                Bed.errLogged = true
+                Log("bed: %s", tostring(err))
+            end
+        end
     end)
 end
 
@@ -2113,7 +2266,10 @@ local function StartLoop()
         if State.visible then QueueRefresh()
         else
             if Plates.on then QueuePlates() end
-            if n % every == 0 and WorldOn() and (Config.WorldMapReveal or "visited") == "visited" then QueueExplore() end
+            if n % every == 0 and WorldOn()
+                and ((Config.WorldMapReveal or "visited") == "visited" or Config.WorldMapBed ~= false) then
+                QueueExplore()
+            end
         end
         return false
     end)

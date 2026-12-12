@@ -87,7 +87,7 @@ fi
 [[ $DRY -eq 1 ]] && say "*** DRY RUN: nothing will be changed ***"
 
 install_mod_files() {
-    say "Copy mod -> $MOD_DST (calibration_user.lua is kept if present)"
+    say "Copy mod -> $MOD_DST (your calibration, waypoints, visited areas and bed are kept)"
     run mkdir -p "$MOD_DST/Scripts"
     run cp "$REPO_DIR/mod/$MOD_NAME/enabled.txt" "$MOD_DST/enabled.txt"
     for f in "$REPO_DIR/mod/$MOD_NAME/Scripts/"*.lua; do
@@ -214,7 +214,7 @@ do_uninstall() {
     [[ -f "$MANIFEST" ]] || die "no $MANIFEST_NAME in $UE4SS_DIR; nothing installed by this script."
     local owner; owner="$(sed -n 's/^owner=//p' "$MANIFEST")"
     local own keep
-    for own in calibration_user waypoints visited; do
+    for own in calibration_user waypoints visited bed; do
         if [[ -f "$MOD_DST/$own.lua" ]]; then
             keep="$REPO_DIR/calibration/$own.$(date +%Y%m%d-%H%M%S).lua"
             say "Save your $own.lua -> $keep"

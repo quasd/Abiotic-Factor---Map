@@ -231,6 +231,7 @@ LoadAsset = function(path)
 end
 FindAllOf = function(cls)
     if cls == "PlayerController" then return { currentPC or pc } end
+    if cls == "Deployed_Furniture_Bed_ParentBP_C" then return World.beds end
     if cls == "Abiotic_PlayerCharacter_C" then
         local all = { pawn }
         for _, o in ipairs(others) do if not rawget(o, "__dead") then all[#all + 1] = o end end
@@ -889,7 +890,7 @@ do
     frames(15)
 
     -- Waypoints: P drops one at the view centre, Del removes the nearest, Ctrl+Del all
-    local cross = created[ci + 21]
+    local bedImg, bedTxt, cross = created[ci + 21], created[ci + 22], created[ci + 23]
     assert(not visible(cross), "no centre cross while centred")
     local function waypointLabel(n)
         for i = #created, 1, -1 do
@@ -919,6 +920,52 @@ do
     wf = assert(io.open(tmp .. "/AbioticMap/waypoints.lua"))
     wtxt = wf:read("a"); wf:close()
     assert(not wtxt:find("{ u = ", 1, true), "cleared waypoints saved")
+
+    -- Bed: CurrentBed of your character, remembered in bed.lua
+    local function bedFile()
+        local f = io.open(tmp .. "/AbioticMap/bed.lua")
+        if not f then return "" end
+        local t = f:read("a"); f:close(); return t
+    end
+    assert(not visible(bedImg) and not visible(bedTxt), "no bed yet")
+    local bedLoc = { X = 500, Y = 0, Z = 100 }
+    local bed = MockObj("Deployed_Furniture_Bed_ParentBP_C /Game/Maps/Facility_Office1.Facility_Office1:PersistentLevel.Bed_1",
+        { K2_GetActorLocation = function() return bedLoc end })
+    rawset(pawn, "CurrentBed", bed)
+    frames(31)
+    assert(visible(bedImg) and visible(bedTxt) and lastText(bedTxt) == "Bed  5 m", "bed shown: " .. tostring(lastText(bedTxt)))
+    assert(lastCall(bedImg.__name, "SetRenderOpacity").args[1] == 1, "bed in view: full opacity")
+    assert(bedFile():find('["server"] = { x = 500, y = 0, z = 100 }', 1, true), "bed saved: " .. bedFile())
+    -- far away: kept at the edge of the view, dimmed
+    bedLoc = { X = 90000, Y = 0, Z = 100 }
+    frames(30)
+    assert(lastText(bedTxt) == "Bed  900 m" and lastCall(bedImg.__name, "SetRenderOpacity").args[1] == 0.5,
+        "far bed at the edge, dimmed: " .. tostring(lastText(bedTxt)))
+    local bp = slotCall(bedImg, "SetPosition")
+    assert(bp.Y > 0 and bp.Y < slotCall(clip, "SetSize").Y / 2, "far bed pinned inside the view: " .. bp.Y)
+    bedLoc = { X = 500, Y = 0, Z = 100 }
+    frames(30)
+    -- its area unloaded (no bed actor anywhere): still shown from bed.lua
+    rawset(pawn, "CurrentBed", nil)
+    World.beds = nil
+    frames(160)
+    assert(visible(bedImg) and lastText(bedTxt) == "Bed  5 m", "bed remembered while not loaded")
+    -- someone else's bed is found by the scan and is not yours: the same spot is still yours
+    local alicePS = PlayerStateMock("Alice")
+    World.beds = { MockObj("Deployed_Furniture_Bed_ParentBP_C /Game/Maps/X.X:PersistentLevel.Bed_2", {
+        K2_GetActorLocation = function() return { X = 800, Y = 0, Z = 100 } end,
+        BedOwnerPlayerState = MockObj("PS_Alice", alicePS) }),
+      MockObj("Deployed_Furniture_Bed_ParentBP_C /Game/Maps/X.X:PersistentLevel.Bed_3", {
+        K2_GetActorLocation = function() return { X = 1500, Y = 0, Z = 100 } end,
+        BedOwnerLastPlayerName = { ToString = function() return "Me" end } }) }
+    frames(160)
+    assert(visible(bedTxt) and lastText(bedTxt) == "Bed  15 m", "own bed found by owner name: " .. tostring(lastText(bedTxt)))
+    -- standing near its spot, beds are loaded, none is yours: the bed was removed
+    table.remove(World.beds, 2)
+    frames(160)
+    assert(not visible(bedImg) and not visible(bedTxt), "removed bed forgotten")
+    assert(not bedFile():find("server", 1, true), "forgotten bed saved: " .. bedFile())
+    World.beds = nil
     local Cb = package.loaded["config"]
     Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: recall names hidden
     assert(visible(vehBtn) and not visible(vehTxt), "recall label hidden when zoomed out")

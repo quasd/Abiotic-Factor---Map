@@ -4,7 +4,7 @@ An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod. **Players: see [
 
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
-- **Also drawn:** tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them.
+- **Also drawn:** your bed, tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them.
 - **O** switches to the game's own paper map of the sector you are in.
 - **Other players** are shown on the map and as nameplates.
 - **Images:** the facility map layers are rendered from the game's level geometry. Everything else uses the game's own map textures and icons. The mod ships no third-party images.
@@ -75,7 +75,7 @@ It also needs `git` and `zip`: `sudo pacman -S --needed git zip` (Arch), `sudo a
 ./install.sh --uninstall
 ```
 
-Your `calibration_user.lua`, `waypoints.lua` and `visited.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
+Your `calibration_user.lua`, `waypoints.lua`, `visited.lua` and `bed.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
 
 ## Keys
 
@@ -122,6 +122,11 @@ The facility map is one seamless plan of the facility, built offline from the le
   - `Del` removes the waypoint nearest the view centre; `Ctrl+Del` removes all of them.
   - They are saved in `Mods/AbioticMap/waypoints.lua` and shared by all your saves. They are not shared with other players.
   - Up to 50 waypoints. The keys are `Config.Keys.Waypoint` and `Config.Keys.ClearPoints`.
+- **Bed:** your bed is shown with the game's bed icon and its distance, such as "Bed  140 m". Like waypoints, it stays at the map edge, dimmed, when it is outside the view.
+  - The mod reads it from your character, or finds a bed with your name on it. Beds in areas that are not loaded can't be seen, so the last seen spot is saved in `Mods/AbioticMap/bed.lua`, one entry per world.
+  - When you host or play alone, the entry is the world save's name. As a client the host's save name isn't visible, so all servers share one entry; it is corrected the next time you are near your bed.
+  - A bed that is gone is forgotten when you come within 30 m of its spot and the mod sees other beds there but not yours.
+  - `Config.WorldMapBed = false` hides it.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
 - `Config.WorldMap = false` turns the facility map off. `Config.DefaultView = "sector"` opens the paper map first.
 
