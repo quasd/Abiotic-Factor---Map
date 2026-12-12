@@ -195,6 +195,7 @@ local WBL = MockObj("Default__WidgetBlueprintLibrary", {
 local textures = {}
 local function Asset(path) textures[path] = textures[path] or MockObj("Texture2D " .. path); return textures[path] end
 
+local texImports, maxTexImports = 0, 0   -- layer PNG loads in one frame (each stalls it)
 local known = {
     ["/Script/UMG.Default__WidgetBlueprintLibrary"] = WBL,
     ["/Script/UMG.Default__WidgetLayoutLibrary"] = MockObj("Default__WidgetLayoutLibrary", {
@@ -216,6 +217,8 @@ local known = {
     ["/Script/Engine.Default__KismetRenderingLibrary"] = MockObj("Default__KismetRenderingLibrary", {
         ImportFileAsTexture2D = function(_, owner, path)
             assert(owner, "import needs a world context")
+            texImports = texImports + 1
+            maxTexImports = math.max(maxTexImports, texImports)
             return MockObj("Texture2D " .. path .. "#")
         end,
     }),
@@ -330,11 +333,12 @@ local function flush()
     end
 end
 local function frame()
+    texImports = 0
     construct()
     for _, l in ipairs(loops) do l() end
     flush()
 end
-local function press(id) construct(); assert(binds[id], "no bind " .. id)(); flush() end
+local function press(id) texImports = 0; construct(); assert(binds[id], "no bind " .. id)(); flush() end
 local function frames(n) for _ = 1, n do frame() end end
 
 local function lastCall(objPrefix, method)
@@ -1257,6 +1261,7 @@ do
         assert(shown() == "", "dead NPC forgotten: " .. shown())
         World.npcs = nil
         os.time = realTime
+        assert(maxTexImports == 1, "at most one layer PNG loaded per frame: " .. maxTexImports)
         -- FindAllOf (a frame stall) runs once per class; NotifyOnNewObject does the rest
         for _, c in ipairs({ "NarrativeNPC_ParentBP_C", "Deployed_Furniture_Bed_ParentBP_C",
                 "Abiotic_PlayerCorpse_C", "Button_Keypad_C" }) do

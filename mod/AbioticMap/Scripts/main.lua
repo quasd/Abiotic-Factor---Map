@@ -1679,18 +1679,23 @@ function Keypads.IsOpen(b)
 end
 
 -- Layer PNG loaded at runtime (KismetRenderingLibrary.ImportFileAsTexture2D).
+-- Decoding one stalls the frame, so at most one is loaded per update
+-- (State.texLoads); a layer that has to wait shows an update later.
 local function WorldTexture(i)
     local t = WorldTex[i]
     if Valid(t) then return t end
-    if WorldTexFailed[i] then return nil end
+    if WorldTexFailed[i] or (State.texLoads or 1) <= 0 then return nil end
+    State.texLoads = (State.texLoads or 1) - 1
     local path = (WorldMapDir .. WorldLayers[i].file):gsub("/", "\\")
     local krl = Find("/Script/Engine.Default__KismetRenderingLibrary")
+    local t0 = os.clock()
     local ok, tex = pcall(function() return krl:ImportFileAsTexture2D(GetLocalPC(), path) end)
     if ok and Valid(tex) then
         WorldTex[i] = tex
-        if not State.worldTexLogged then
+        local ms = (os.clock() - t0) * 1000
+        if not State.worldTexLogged or ms >= 30 then
             State.worldTexLogged = true
-            Log("facility map: loaded %s", path)
+            Log("facility map: loaded %s in %.0f ms", path, ms)
         end
         return tex
     end
@@ -2078,6 +2083,7 @@ local function RefreshWorld(ui, pawn)
         (pz or fix.z) == nil and { faint = 0.9 } or nil)   -- no height known at all: no floor is faint
     local shown = 0
     local revealed = {}
+    State.texLoads = 1
     for i, l in ipairs(WorldLayers) do
         revealed[i] = LayerRevealed(l)
         local lw = w.layers[i]
@@ -2100,6 +2106,24 @@ local function RefreshWorld(ui, pawn)
             shown = shown + 1
         end
         Show(lw.img, tex ~= nil)
+    end
+    -- Nothing loaded this update: preload the revealed layer nearest the view,
+    -- so panning finds it ready. Its image holds it (unreferenced textures are
+    -- garbage collected).
+    if State.texLoads > 0 then
+        local best, bestD
+        for i, l in ipairs(WorldLayers) do
+            if revealed[i] and not WorldTexFailed[i] and not w.layers[i].lit then
+                local x, y = WV.LayerRect(l, uu, cu, cv, k)
+                local d = x * x + y * y
+                if not bestD or d < bestD then best, bestD = i, d end
+            end
+        end
+        local tex = best and WorldTexture(best)
+        if tex then
+            w.layers[best].img:SetBrushFromTexture(tex, false)
+            w.layers[best].lit = true
+        end
     end
 
     -- Tram tracks near revealed levels.
