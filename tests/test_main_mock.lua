@@ -63,11 +63,48 @@ floorComp.GetFullName = function()
     return string.format("StaticMeshComponent /Game/Maps/%s.%s:PersistentLevel.SM_Floor.StaticMeshComponent0", World.level, World.level)
 end
 
+-- Inventory component whose CurrentInventory holds the given item rows (nil = empty slot)
+local function Inventory(name, items)
+    return MockObj(name, { CurrentInventory = { ForEach = function(_, fn)
+        for i = 1, #items + 1 do   -- plus one empty slot
+            local r = items[i]
+            fn(i, { get = function() return { ItemDataTable = { RowName = FNameMock(r or "None") } } end })
+        end
+    end } })
+end
+World.selfEquip = {}
+local function PlayerStateMock(n) return { GetPlayerName = function() return { ToString = function() return n end } end } end
+
 local pawn = MockObj("Abiotic_PlayerCharacter_C /Game/Maps/Facility.Facility:PersistentLevel.Abiotic_PlayerCharacter_C_1", {
     K2_GetActorLocation = function() return { X = World.loc.X, Y = World.loc.Y, Z = World.loc.Z } end,
     GetComponentByClass = function() return progression end,
     CharacterMovement = { CurrentFloor = { HitResult = { Component = { Get = function() return floorComp end } } } },
+    PlayerState = PlayerStateMock("Me"),
 })
+pawn.CharacterEquipSlotInventory = MockObj("EquipInv", { CurrentInventory = { ForEach = function(_, fn)
+    for i, r in ipairs(World.selfEquip) do
+        fn(i, { get = function() return { ItemDataTable = { RowName = FNameMock(r) } } end })
+    end
+end } })
+
+-- Other players: name, level they stand in, location, yaw, items
+local others = {}
+local function OtherPawn(name, level, loc, yaw, equip, hotbar)
+    local floor = MockObj("floor_" .. name)
+    floor.GetFullName = function()
+        return string.format("StaticMeshComponent /Game/Maps/%s.%s:PersistentLevel.SM_Floor", level(), level())
+    end
+    local o = MockObj("Abiotic_PlayerCharacter_C /Game/Maps/Facility.Facility:PersistentLevel." .. name, {
+        K2_GetActorLocation = function() return loc() end,
+        K2_GetActorRotation = function() return { Pitch = 0, Yaw = yaw, Roll = 0 } end,
+        CharacterMovement = { CurrentFloor = { HitResult = { Component = { Get = function() return floor end } } } },
+        PlayerState = PlayerStateMock(name),
+        CharacterEquipSlotInventory = Inventory("Equip_" .. name, equip),
+        CharacterHotbarInventory = Inventory("Hotbar_" .. name, hotbar),
+    })
+    others[#others + 1] = o
+    return o
+end
 local pc = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:PersistentLevel.PC_1", {
     IsLocalController = function() return true end,
     GetControlRotation = function() return { Pitch = 0, Yaw = World.yaw, Roll = 0 } end,
@@ -128,6 +165,11 @@ LoadAsset = function(path)
 end
 FindAllOf = function(cls)
     if cls == "PlayerController" then return { currentPC or pc } end
+    if cls == "Abiotic_PlayerCharacter_C" then
+        local all = { pawn }
+        for _, o in ipairs(others) do if not rawget(o, "__dead") then all[#all + 1] = o end end
+        return all
+    end
     return nil
 end
 StaticConstructObject = function(cls, outer)
@@ -215,6 +257,8 @@ assert(lastCall(hostWidget.__name, "AddToViewport"), "added to viewport")
 local root, bg, panel, screen, rule, map, unknown = table.unpack(created, 1, 7)
 local marker = created[7 + 8 + 2 + 1]
 local title, status = created[7 + 8 + 2 + 2], created[7 + 8 + 2 + 3]
+local PER_BUILD = 20 + 8 * 2     -- widgets created per overlay build (+ arrow and label per other player)
+local function playerWidgets(i) return created[20 + 2 * i - 1], created[20 + 2 * i] end
 assert(map.__class == "Image" and unknown.__class == "TextBlock" and title.__class == "TextBlock", "widget roles")
 local brush = lastCall(map.__name, "SetBrushFromTexture")
 assert(brush and brush.args[1].__name:find("Map_Dam.Map_Dam", 1, true), "Dam texture applied")
@@ -251,6 +295,49 @@ local ex, ey = -W / 2 + 672 / 1024 * W, mpos.Y - H / 2 + 296 / 512 * H
 assert(math.abs(pos.X - ex) < 1e-6 and math.abs(pos.Y - ey) < 1e-6,
     string.format("marker pos %.2f,%.2f expected %.2f,%.2f", pos.X, pos.Y, ex, ey))
 assert(lastCall(marker.__name, "SetRenderTransformAngle"), "marker rotated")
+
+-- Other players (Dam is calibrated now). Alice stands on the second calibration point
+-- with a Friend Finder equipped; Bob is next to her without a pager; Carol has a pager
+-- but is in another sector.
+local Config = package.loaded["config"]
+assert(Config and Config.RequirePager == "both", "pager rule defaults to both")
+local damLoc = function() return { X = -4000, Y = 7000, Z = 0 } end
+OtherPawn("Alice", function() return "Facility_Dam_Lower" end, damLoc, 0, { "trinket_friendfinder" }, {})
+OtherPawn("Bob", function() return "Facility_Dam_Lower" end, function() return { X = -3000, Y = 6000, Z = 0 } end, 90, {}, { "weapon_pipe" })
+OtherPawn("Carol", function() return "Facility_Office2" end, function() return { X = 0, Y = 0, Z = 0 } end, 0, {}, { "Watch_EmployeeLocator" })
+local function shownNames()
+    local names = {}
+    for i = 1, 8 do
+        local m, l = playerWidgets(i)
+        if visible(m) then
+            assert(visible(l), "label shown with marker")
+            names[#names + 1] = lastText(l)
+        end
+    end
+    table.sort(names)
+    return table.concat(names, ",")
+end
+frames(15)
+assert(shownNames() == "", "no pager on us: nobody shown, got " .. shownNames())
+assert(lastText(status):find("pager"), "status hints at the pager: " .. tostring(lastText(status)))
+World.selfEquip = { "watch_employeelocator" }
+frames(15)
+assert(shownNames() == "Alice", "both: only Alice (has pager, same sector), got " .. shownNames())
+local am = playerWidgets(1)
+local ap = slotCall(am, "SetPosition")
+assert(math.abs(ap.X - ex) < 1e-6 and math.abs(ap.Y - ey) < 1e-6, "Alice drawn at her calibrated position")
+assert(lastText(status):find("1 other player"), "status counts players: " .. tostring(lastText(status)))
+Config.RequirePager = "self"
+frames(15)
+assert(shownNames() == "Alice,Bob", "self: Alice and Bob, got " .. shownNames())
+World.selfEquip = {}
+Config.RequirePager = "off"
+frames(15)
+assert(shownNames() == "Alice,Bob", "off: everyone in the sector, got " .. shownNames())
+Config.RequirePager = "both"
+World.selfEquip = { "trinket_friendfinder" }
+frames(15)
+assert(shownNames() == "Alice", "back to both")
 
 -- Fog of war: Office 1 found, Office 2 not
 World.level = "Facility_Office2"
@@ -289,7 +376,7 @@ currentPC = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:Per
 frames(2)
 assert(hostWidget ~= oldHost, "overlay rebuilt for the new world")
 assert(lastCall(hostWidget.__name, "AddToViewport"), "new overlay added to viewport")
-title = created[#created - 1]
+title = created[#created - PER_BUILD + 19]
 assert(lastText(title):find("Office Sector %- Level 1"), "sector re-detected after world change: " .. tostring(lastText(title)))
 
 -- Diagnostics: the lower-case "map_office1" counts as Map_Office1
@@ -319,7 +406,7 @@ assert(show and show.args[1] == 3, "overlay visible again")
 -- Layout follows the viewport: everything stays on screen, map stays 2:1 and centred.
 local fontAsset = textures["/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font.texgyreadventor_Font"]
 assert(fontAsset, "game font loaded")
-local function role(i) return created[#created - 20 + i] end
+local function role(i) return created[#created - PER_BUILD + i] end
 local cases = {
     { 1280, 720, 720 / 1080 },       -- 720p, DPI 0.667
     { 2560, 1440, 1440 / 1080 },     -- 1440p, DPI 1.333

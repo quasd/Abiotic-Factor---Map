@@ -31,6 +31,18 @@ Config.BackgroundOpacity = 0.55
 Config.MarkerSize = 34          -- largest marker size; it shrinks with the map
 Config.MarkerColor = { R = 1.0, G = 0.15, B = 0.1, A = 1.0 }
 
+-- Other players: an arrow and name per other player in the sector being shown.
+Config.ShowOtherPlayers = true
+Config.OtherPlayerColor = { R = 0.25, G = 1.0, B = 0.55, A = 1.0 }
+-- Pager rule: "both" = you and the other player must carry a pager item,
+-- "self" = only you, "off" = always show other players.
+Config.RequirePager = "both"
+-- The game has no "pager" item itself (all GATE staff carry one); these items
+-- detect pagers: the Friend Finder trinket and the Employee Locator watch.
+Config.PagerItems = { "trinket_friendfinder", "watch_employeelocator" }
+-- Inventories searched for a pager item (properties of Abiotic_PlayerCharacter_C).
+Config.PagerInventories = { "CharacterEquipSlotInventory", "CharacterHotbarInventory", "CharacterInventory" }
+
 -- How often the marker is refreshed while the map is open (milliseconds).
 Config.UpdateIntervalMs = 33
 

@@ -47,6 +47,12 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_arrow_left` (the marker; it
 - Style: colours come from the GatePal journal PDA (`/Game/Textures/GUI/Journal/journal_pda_bg`: charcoal bezel, green screen, pale grey-blue text). Text uses the game's UI font `/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font` (faces `Default` / `Bold`). If the font can't be loaded, the default font is kept and only its size changes.
 - Untested in game: whether UE4SS accepts the `SetFont` struct with `TypefaceFontName`. Every styling call is wrapped in `pcall`, so a failure leaves default styling instead of breaking the overlay.
 
+## Other players
+
+- Other characters come from `FindAllOf("Abiotic_PlayerCharacter_C")`, minus the local pawn, polled every 15 refreshes. Each one's sector uses the same floor/level detection as the local player. Position comes from `K2_GetActorLocation`, heading from `K2_GetActorRotation().Yaw`, and name from `PlayerState:GetPlayerName()`. A player is drawn only in the sector being shown, with the same calibration.
+- Pager check: the mod reads `CharacterEquipSlotInventory`, `CharacterHotbarInventory` and `CharacterInventory` (`Abiotic_InventoryComponent_C.CurrentInventory`, slot field `ItemDataTable.RowName`) and compares row names case-insensitively with `Config.PagerItems`.
+- Not tested in game: whether a client can read other players' inventories. If they are not replicated, `"both"` hides everyone; the `Ctrl+F9` log shows `inv readable=false` in that case, and `"self"` is the fallback.
+
 ## Risks / unknowns (no in-game run yet)
 
 1. The `WidgetBlueprintLibrary:Create` + root swap approach renders. If it doesn't, the log shows `overlay build error` or `overlay not built`.

@@ -121,6 +121,7 @@ local State = {
     calibrating = false, cursorU = 512, cursorV = 256,
     tick = 0, loopStarted = false, refreshQueued = false,
     pc = nil,
+    others = {}, otherRows = {}, selfPager = false,
 }
 
 local function GetLocalPC()
@@ -250,6 +251,95 @@ local function DetectSector(pawn)
         end
     end
     return State.detectedRow
+end
+
+------------------------------------------------------------------------------
+-- Other players and pagers
+------------------------------------------------------------------------------
+-- The game has no pager item: every GATE employee carries a pager, and two
+-- items detect them ("detects the pagers of nearby GATE employees"): the
+-- Friend Finder trinket and the Employee Locator wristwatch. Config.PagerItems
+-- lists the item rows that count as "having a pager".
+local PagerSet = {}
+for _, r in ipairs(Config.PagerItems or {}) do PagerSet[r:lower()] = true end
+
+-- Row name of an inventory slot (FAbioticInventoryItemSlot), or nil if empty.
+local function SlotRow(slot)
+    for _, f in ipairs({ "ItemDataTable", "ItemRowHandle", "ItemDataRow" }) do
+        local ok, s = pcall(function() return slot[f].RowName:ToString() end)
+        if ok and type(s) == "string" and s ~= "" and s ~= "None" then return s end
+    end
+    return nil
+end
+
+-- Item rows in a character's inventories, and whether any inventory was readable.
+local function InventoryRows(pawn)
+    local rows, readable = {}, false
+    for _, prop in ipairs(Config.PagerInventories or {}) do
+        pcall(function()
+            local inv = pawn[prop]
+            if not Valid(inv) then return end
+            inv.CurrentInventory:ForEach(function(_, elem)
+                readable = true
+                local r = SlotRow(elem:get())
+                if r then rows[#rows + 1] = r end
+            end)
+        end)
+    end
+    return rows, readable
+end
+
+local function HasPager(pawn)
+    for _, r in ipairs((InventoryRows(pawn))) do
+        if PagerSet[r:lower()] then return true end
+    end
+    return false
+end
+
+local function PlayerName(pawn)
+    local name
+    pcall(function() name = pawn.PlayerState:GetPlayerName():ToString() end)
+    if type(name) ~= "string" or name == "" then
+        pcall(function() name = pawn.PlayerState.PlayerNamePrivate:ToString() end)
+    end
+    if type(name) ~= "string" or name == "" then return "Player" end
+    if utf8.len(name) and utf8.len(name) > 20 then name = name:sub(1, utf8.offset(name, 21) - 1) .. "..." end
+    return name
+end
+
+-- Sector of any character; the persistent "Facility" level keeps the last one.
+local function SectorOfPawn(pawn, prev)
+    local level = LevelOf((FloorObject(pawn)))
+    if not level then return prev end
+    local row = RowForLevel(level)
+    if row then return row end
+    if level == "Facility" then return prev end
+    return nil
+end
+
+-- Refresh the list of other player characters (polled, not every frame).
+local function UpdateOthers(localPawn)
+    State.selfPager = HasPager(localPawn)
+    local others, rows = {}, {}
+    if Config.ShowOtherPlayers then
+        local prev = State.otherRows or {}
+        for _, p in ipairs(FindAllOf("Abiotic_PlayerCharacter_C") or {}) do
+            if Valid(p) and not SameObject(p, localPawn) and not p:GetFullName():find("Default__", 1, true) then
+                local addr = p:GetAddress()
+                rows[addr] = SectorOfPawn(p, prev[addr])
+                others[#others + 1] = { pawn = p, row = rows[addr], name = PlayerName(p), pager = HasPager(p) }
+            end
+        end
+    end
+    State.others, State.otherRows = others, rows
+end
+
+-- Pager rule: "both" = we and they need a pager, "self" = only we, "off" = always.
+local function OtherVisible(o)
+    local mode = Config.RequirePager or "both"
+    if mode == "off" then return true end
+    if not State.selfPager then return false end
+    return mode == "self" or o.pager
 end
 
 ------------------------------------------------------------------------------
@@ -425,6 +515,11 @@ local function ApplyLayout(ui, L)
     ui.markerSlot:SetSize({ X = L.marker, Y = L.marker })
     SetBox(ui.titleSlot, L.mapW, L.headerH, 0, L.titleY)
     StyleText(ui.title, L.titleSize, true, Style.Title)
+    for _, pl in ipairs(ui.players) do
+        pl.slot:SetSize({ X = L.marker * 0.85, Y = L.marker * 0.85 })
+        pl.labelSlot:SetAutoSize(true)
+        StyleText(pl.label, L.textSize, true, Config.OtherPlayerColor)
+    end
     SetBox(ui.statusSlot, L.statusW, L.statusH, 0, L.footerY)
     SetWrap(ui.status, L.statusW)
     ui.statusText, ui.statusSize = nil, nil   -- restyle on the next SetStatus
@@ -444,6 +539,7 @@ local function SetStatus(ui, s)
 end
 
 local MAX_DOTS = 8
+local MAX_PLAYERS = 8
 
 local function BuildOverlay()
     local pc = GetLocalPC()
@@ -511,6 +607,18 @@ local function BuildOverlay()
 
     ui.status = NewWidget("/Script/UMG.TextBlock", tree)
     ui.statusSlot = Place(ui.root, ui.status, 8)
+
+    -- Other players: arrow + name label each (pool, hidden when unused).
+    ui.players = {}
+    for i = 1, MAX_PLAYERS do
+        local m = NewWidget("/Script/UMG.Image", tree)
+        if arrow then m:SetBrushFromTexture(arrow, false) end
+        m:SetColorAndOpacity(Config.OtherPlayerColor)
+        local label = NewWidget("/Script/UMG.TextBlock", tree)
+        ui.players[i] = { marker = m, slot = Place(ui.root, m, 7), label = label,
+                          labelSlot = Place(ui.root, label, 7, 0.5, 0.0) }
+        Show(m, false); Show(label, false)
+    end
 
     -- Nothing in the overlay takes input; the game keeps the mouse and keys.
     widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
@@ -626,6 +734,7 @@ local function ResetWorldState()
     State.tick = 0
     State.layout = nil
     TexCache = {}
+    State.others, State.otherRows, State.selfPager = {}, {}, false
 end
 
 local function Refresh()
@@ -656,6 +765,7 @@ local function Refresh()
         UpdateLayout(false)
         State.owned, State.ownedKnown = ReadOwnedMaps(pawn)
         DetectSector(pawn)
+        UpdateOthers(pawn)
     end
 
     local row = CurrentViewRow()
@@ -683,6 +793,34 @@ local function Refresh()
         end
     end
     Show(ui.marker, markerShown)
+
+    -- Other players in the shown sector, under the pager rule.
+    local shownPlayers = 0
+    if revealed and t then
+        local L = State.layout
+        for _, o in ipairs(State.others) do
+            if shownPlayers >= MAX_PLAYERS then break end
+            if o.row == row and Valid(o.pawn) and OtherVisible(o) then
+                local loc = o.pawn:K2_GetActorLocation()
+                local u, v = Calib.WorldToTex(t, loc.X, loc.Y)
+                if u >= 0 and v >= 0 and u <= Config.TextureSize.X and v <= Config.TextureSize.Y then
+                    shownPlayers = shownPlayers + 1
+                    local pl = ui.players[shownPlayers]
+                    local x, y = TexToSlot(u, v)
+                    pl.slot:SetPosition({ X = x, Y = y })
+                    local yaw = 0
+                    pcall(function() yaw = o.pawn:K2_GetActorRotation().Yaw end)
+                    pl.marker:SetRenderTransformAngle(Calib.HeadingOnMap(t, yaw) - 180)
+                    pl.labelSlot:SetPosition({ X = x, Y = y + (L and L.marker or 20) * 0.5 })
+                    if pl.name ~= o.name then pl.name = o.name; SetText(pl.label, o.name) end
+                end
+            end
+        end
+    end
+    for i, pl in ipairs(ui.players) do
+        Show(pl.marker, i <= shownPlayers)
+        Show(pl.label, i <= shownPlayers)
+    end
 
     local calibOn = State.calibrating and revealed
     Show(ui.cursorH, calibOn)
@@ -714,6 +852,11 @@ local function Refresh()
             state = "Map not calibrated yet"
         else
             state = string.format("%s%d of %d maps found", State.follow and "" or "Browsing  \u{2022}  ", #OwnedRows(), #MapOrder)
+            if shownPlayers > 0 then
+                state = state .. string.format("  \u{2022}  %d other player%s", shownPlayers, shownPlayers == 1 and "" or "s")
+            elseif #State.others > 0 and Config.RequirePager ~= "off" and not State.selfPager then
+                state = state .. "  \u{2022}  equip a pager locator to see others"
+            end
         end
         hints = string.format("%s/%s browse   %s here   %s calibrate   %s close",
             K(Config.Keys.PrevMap), K(Config.Keys.NextMap), K(Config.Keys.FollowMe), K(Config.Keys.Calibrate),
@@ -877,6 +1020,15 @@ local function DumpDiagnostics()
             local t = Transforms[row]
             Log("  %-14s found=%-5s calibrated=%s", row, tostring(owned[row] == true),
                 t and string.format("yes (scale %.5f, rot %.1f, rms %.1f)", t.scale, t.angle, t.rms) or "no")
+        end
+        local rows, readable = InventoryRows(pawn)
+        Log("Pager rule %s: self has pager=%s (inventories readable=%s); items: %s", tostring(Config.RequirePager),
+            tostring(HasPager(pawn)), tostring(readable), table.concat(rows, ", "))
+        UpdateOthers(pawn)
+        for _, o in ipairs(State.others) do
+            local oRows, oReadable = InventoryRows(o.pawn)
+            Log("  other player %-20s sector=%-14s pager=%-5s inv readable=%s (%d items) shown=%s", o.name,
+                tostring(o.row), tostring(o.pager), tostring(oReadable), #oRows, tostring(OtherVisible(o)))
         end
         Log("---------------------")
     end)

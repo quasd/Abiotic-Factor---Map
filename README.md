@@ -63,6 +63,10 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | `Del` | calibration | delete this map's points |
 | `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
 
+## Other players
+
+In multiplayer, other players in the sector you are viewing show up as green arrows with their name. This only works once that sector is calibrated. By default (`Config.RequirePager = "both"`), you and the other player must both carry a pager item. The game has no item called "pager" (all GATE staff carry one in the story). Two items detect pagers, and they count as the pager: the Friend Finder trinket (`trinket_friendfinder`) and the Employee Locator watch (`watch_employeelocator`). The item can be in your equipment, hotbar or inventory. Use `"self"` to only require your own, or `"off"` to always show players. You can change the item list in `Config.PagerItems`. `Ctrl+F9` logs each player's sector and pager status.
+
 Keys, size, opacity and colours can be changed in `mod/AbioticMap/Scripts/config.lua`. Run `--mod-only` afterwards. If `M` clashes with a game binding, change `Config.Keys.Toggle`.
 
 ## Calibration (once per sector)
