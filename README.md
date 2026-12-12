@@ -1,24 +1,36 @@
 # Abiotic Factor map mod (AbioticMap)
 
-An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod. **Players: see [INSTALL.md](INSTALL.md)** (Windows and Linux).
+An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod, for Windows and Linux (Proton). Install steps are [below](#install).
 
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
-- **Also drawn:** your bed, tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them.
+- **Also drawn:** your bed, your waypoints, tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
+- **Your position** shows only while you carry an Employee Locator (configurable).
 - **Other players** are shown on the map and as nameplates.
 - **Images:** the facility map layers are rendered from the game's level geometry. The markers use the game's own icons. The mod ships no third-party images and does not show the game's paper map pictures.
 
-Status: played in game on Linux (Proton). These newer features are unit-tested but not yet tried in game:
+## Install
 
-- mouse-wheel zoom;
-- connecting areas;
-- button and keypad markers.
+Download the zips from the [Releases](../../releases) page. Full steps, updating, uninstalling and troubleshooting: [INSTALL.md](INSTALL.md).
 
-Windows has not been tested.
+**Windows:**
 
-## Install (Linux script)
+1. Quit the game.
+2. In Steam, right-click **Abiotic Factor** → **Manage → Browse local files**, and open `AbioticFactor\Binaries\Win64` (the folder with `AbioticFactor-Win64-Shipping.exe`).
+3. Unzip `AbioticMap-…-full.zip` and copy everything inside its `Win64` folder (`dwmapi.dll` and the `ue4ss` folder) into that folder.
+4. Start the game, load a save and press **M**.
 
-Players: [INSTALL.md](INSTALL.md) covers Windows, Linux and release zips. This section describes the script in detail.
+Already using UE4SS? Copy `mod/AbioticMap` from the small zip into `Win64\ue4ss\Mods\` and set `HookLoadMap = 0` in `Win64\ue4ss\UE4SS-settings.ini`.
+
+**Linux (Proton):** run `./install.sh` from the small zip or a clone of this repo, then set the launch option `WINEDLLOVERRIDES="dwmapi=n,b" %command%`. Details below and in [INSTALL.md](INSTALL.md).
+
+## Status
+
+Played in game on Linux (Steam with Proton). Proton runs the game's Windows build with the Windows UE4SS, so the mod runs the same code on Windows; only the install steps differ, and those have not been tried on Windows yet. If something does not work there, please open an issue with `UE4SS.log` (press `Ctrl+F9` in game first).
+
+Unit-tested but not yet tried in game: mouse-wheel zoom, connecting areas, button and keypad markers, grey opened keypads, the Employee Locator rule, the legend and the key help box.
+
+## Linux install script in detail
 
 Requirements: Steam, Abiotic Factor on Proton, `curl`, `unzip` and `sha256sum` (part of coreutils, already installed on most systems). To install them:
 

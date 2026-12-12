@@ -105,6 +105,7 @@ On Linux with the script: `./install.sh --mod-only`, which keeps them all.
 - **Nothing happens when you press M:**
   - Check that the log mentions AbioticMap.
   - On Linux, check the launch option. Without it, UE4SS doesn't load and `UE4SS.log` is not created.
+  - On Windows, check that `dwmapi.dll` is still in **Win64**. It is UE4SS's loader, and some antivirus programs (including Windows Defender) quarantine it because it loads code into the game. If it was removed, restore it from your antivirus's quarantine and allow it, or copy it again from the zip. Without it, `UE4SS.log` is not created.
 - **The game crashes at the main menu:** set `HookLoadMap = 0` in `Win64/ue4ss/UE4SS-settings.ini`. The full zip and the script already do this.
 - **The map is blank:** load a save first. The map fills in as you explore or find sector maps. To see everything, set `Config.WorldMapReveal = "all"` in `config.lua`.
 - **Reporting a problem:** press `Ctrl+F9` in game. This writes diagnostics to `UE4SS.log`; send that file.
