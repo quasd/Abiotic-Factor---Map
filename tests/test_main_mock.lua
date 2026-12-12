@@ -129,6 +129,18 @@ pawn.CharacterEquipSlotInventory = MockObj("EquipInv", { CurrentInventory = { Fo
         fn(i, { get = function() return { ItemDataTable = { RowName = FNameMock(r) } } end })
     end
 end } })
+-- The player blueprint class: its look events (mouse panning finds them by name)
+do
+    local BPC = "/Game/Blueprints/Characters/Abiotic_PlayerCharacter.Abiotic_PlayerCharacter_C:"
+    local fns = {}
+    for _, n in ipairs({ "ReceiveTick", "InpAxisEvt_Turn_K2Node_InputAxisEvent_3", "InpAxisEvt_LookUp_K2Node_InputAxisEvent_4" }) do
+        fns[#fns + 1] = { GetFName = function() return { ToString = function() return n end } end,
+                          GetFullName = function() return "Function " .. BPC .. n end }
+    end
+    local cls = MockObj("BlueprintGeneratedClass " .. BPC, {
+        ForEachFunction = function(_, cb) for _, f in ipairs(fns) do cb(f) end end })
+    rawset(pawn, "GetClass", function() return cls end)
+end
 
 -- Other players: name, level they stand in, location, yaw, items
 local others = {}
@@ -790,7 +802,8 @@ do
     assert(not visible(kpBtn) and not visible(kpTxt) and visible(vehBtn), "WorldMapKeypads = false hides only keypads")
     package.loaded["config"].WorldMapKeypads = true; frame()
 
-    -- A keypad already opened (Activated) turns grey and loses its name; remembered per world
+    -- A keypad already opened (Activated) is left off the map (or, with
+    -- WorldMapOpenedKeypads, grey without a name); remembered per world
     do
         local function color(img) return lastCall(img.__name, "SetColorAndOpacity").args[1] end
         assert(color(kpBtn).R == 1, "unopened keypad orange")
@@ -799,7 +812,11 @@ do
             Activated = true })
         World.keypads = { kp }
         press("KEY_M"); press("KEY_M"); frames(2)   -- reopening scans the keypads
-        assert(visible(kpBtn) and color(kpBtn).R < 0.5, "opened keypad grey")
+        assert(not visible(kpBtn) and not visible(kpTxt), "opened keypad left off the map")
+        assert(visible(gkTxt) or visible(created[ci + 19]), "the other keypad still shown")
+        local Ck = package.loaded["config"]
+        Ck.WorldMapOpenedKeypads = true; frame()
+        assert(visible(kpBtn) and color(kpBtn).R < 0.5, "WorldMapOpenedKeypads: opened keypad grey")
         assert(lastCall(kpBtn.__name, "SetBrushFromTexture").args[1].__name:find("icon_unlock", 1, true),
             "opened keypad: unlock icon")
         assert(not visible(kpTxt), "opened keypad has no name")
@@ -813,6 +830,8 @@ do
         kp.Activated = false; World.keypads = { kp }   -- loaded and locked again
         press("KEY_M"); press("KEY_M"); frames(2)
         assert(color(kpBtn).R == 1 and visible(kpTxt), "locked keypad orange again")
+        Ck.WorldMapOpenedKeypads = nil; frame()
+        assert(visible(kpBtn), "locked keypad shown with the default too")
         World.keypads = nil
     end
 
@@ -859,7 +878,7 @@ do
     local expect = { ["PgUp / PgDn, wheel"] = "zoom in / out", Arrows = "pan (Shift: small, Ctrl: big steps)",
         Home = "centre on you", P = "add a waypoint", Del = "remove the nearest waypoint",
         ["Ctrl+Del"] = "remove all waypoints", L = "colour legend on / off", F7 = "nameplates on / off",
-        ["M / Esc"] = "close the map" }
+        ["M / Esc"] = "close the map", Mouse = "pan (move the mouse)" }
     for keys, what in pairs(expect) do
         local kt, tt = keyRow(keys)
         assert(kt and visible(kt) and visible(tt) and lastText(tt) == what, "key help row: " .. keys)
@@ -1182,6 +1201,33 @@ do
     pawn.CurrentHotbarSlotSelected[IDX] = 5; frames(2)   -- number key long after the scroll
     assert(pawn.CurrentHotbarSlotSelected[IDX] == 5, "slot changes are kept once the hold ends")
     pawn.CurrentHotbarSlotSelected[IDX] = 2; frames(2)
+
+    -- Mouse: the look events pan the open map; look input is ignored meanwhile
+    do
+        local turn = hooks[BP .. "InpAxisEvt_Turn_K2Node_InputAxisEvent_3"]
+        local look = hooks[BP .. "InpAxisEvt_LookUp_K2Node_InputAxisEvent_4"]
+        assert(turn and look, "look events found and hooked")
+        local function ignoring() local c = lastCall((currentPC or pc).__name, "SetIgnoreLookInput"); return c and c.args[1] end
+        assert(ignoring() == true, "camera held still while the map is open")
+        local function axis(v) return { get = function() return v end } end
+        local p0 = pos1()
+        turn(pawn, axis(3)); turn(pawn, axis(2)); look(pawn, axis(-4)); frame(); frame()
+        local p1 = pos1()
+        assert(p1.X < p0.X - 1 and p1.Y > p0.Y + 1, "mouse right and up: the view moves right and up")
+        press("KEY_HOME"); frame()
+        assert(math.abs(pos1().X - p0.X) < 1e-6, "Home recentres after mouse panning")
+        press("KEY_M"); flush()
+        assert(ignoring() == false, "look input given back when the map closes")
+        turn(pawn, axis(50)); frame()
+        press("KEY_M"); frames(2)
+        assert(ignoring() == true and math.abs(pos1().X - p0.X) < 1e-6, "mouse moves while closed do not pan the map")
+        local Cm = package.loaded["config"]
+        Cm.MousePan = false; frame()
+        assert(ignoring() == false, "MousePan = false gives look input back")
+        turn(pawn, axis(5)); frames(2)
+        assert(math.abs(pos1().X - p0.X) < 1e-6, "MousePan = false: no panning")
+        Cm.MousePan = nil; frame()
+    end
 
     -- Walking into the Lab reveals it and remembers the visit
     World.level, World.loc = "Facility_Lab", { X = -1000, Y = -4000, Z = -1800 }

@@ -32,7 +32,7 @@ Already using UE4SS? Copy `mod/AbioticMap` from the small zip into `Win64\ue4ss\
 
 Played in game on Linux (Steam with Proton). Proton runs the game's Windows build with the Windows UE4SS, so the mod runs the same code on Windows; only the install steps differ, and those have not been tried on Windows yet. If something does not work there, please open an issue with `UE4SS.log` (press `Ctrl+F9` in game first).
 
-Unit-tested but not yet tried in game: mouse-wheel zoom, connecting areas, button and keypad markers, grey opened keypads, the Employee Locator rule, the legend, the key help box, closing with Esc, waypoints in the 3D view, the dropped-bag marker and the marker icons.
+Unit-tested but not yet tried in game: mouse-wheel zoom, mouse panning, connecting areas, button and keypad markers, hiding opened keypads, the Employee Locator rule, the legend, the key help box, closing with Esc, waypoints in the 3D view, the dropped-bag marker and the marker icons.
 
 ## Linux install script in detail
 
@@ -100,6 +100,7 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads
 | `Esc` | map open | close the map |
 | `Page Up` / `Page Down`, mouse wheel | facility map | zoom in / out |
 | arrows (Shift = small, Ctrl = large steps) | facility map | pan |
+| moving the mouse | facility map | pan |
 | `Home` | facility map | centre on yourself again |
 | `L` | facility map | show / hide the colour legend |
 | `P` | facility map | add a waypoint at the view centre (where you are, unless you panned) |
@@ -109,6 +110,8 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads
 | `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
 
 The mouse wheel normally switches your hotbar slot. While the map is open, the mod puts your slot back after each scroll. The item may flicker for a moment. With the map closed, the wheel works as usual. `Config.MouseWheelZoom = false` leaves the wheel to the game.
+
+Moving the mouse while the map is open pans it, the same way as looking around, and the camera stays still. The mod hooks the player's look events (`InpAxisEvt_Turn` / `InpAxisEvt_LookUp`, found by name at runtime) to add up the movement, and calls `SetIgnoreLookInput` on your controller while the map is open, giving look input back when it closes. `Config.MousePanSpeed` sets how far the map moves, `Config.MousePanInvertY = true` flips up and down, and `Config.MousePan = false` turns it off. The log says `mouse pan: hooked the look events` when it works.
 
 ## Facility map
 
@@ -125,13 +128,13 @@ The facility map is one seamless plan of the facility, built offline from the le
   - blue: the two weather stop buttons (a radiation symbol and a fog icon). "Ends Radiation leak" is in MF West (crane room); "Ends Fog" is in Office 3. Their names are always shown.
   - green, a car: the 10 vehicle recall stations and the cart recall button ("Vehicle recall", "Cart recall").
   - orange, a keypad: keypads (84, one marker per door). The name gives the clearance class and the item that opens it without the code: "Class 3 (Hacker T3)". Class 1 opens with the plain Keypad Hacker; Class 6 needs the Gatekey. `Config.WorldMapKeypads = false` hides keypads.
-  - grey, an open padlock: keypads you have already opened (no name). The mod reads each keypad's `Activated` flag in the loaded areas when you open the map and every 10 s while it is open, and remembers opened ones per world in `Mods/AbioticMap/keypads.lua`, so they stay grey from anywhere. A keypad you opened before installing this version turns grey once you have had the map open near it.
+  - keypads you have already opened are left off the map. The mod reads each keypad's `Activated` flag in the loaded areas when you open the map and every 10 s while it is open, and remembers opened ones per world in `Mods/AbioticMap/keypads.lua`, so they stay hidden from anywhere. A keypad you opened before installing this version disappears once you have had the map open near it. `Config.WorldMapOpenedKeypads = true` shows them instead, grey with an open padlock and no name.
   - Zoomed out, recall and keypad names are short: "Vehicle", "Cart", or just the item a keypad needs ("Hacker T3", "Gatekey"). Zoomed in (`Config.WorldMapButtonLabelSpan`), they are shown in full. A name goes on the right of its marker, or the left if that side is taken; where names would overlap (each other, a sector name or a box), some are left out until you zoom in. Sector, button, waypoint and bed names get smaller as you zoom out, down to 7 pt.
   - The icons are listed in `Config.MapIcons`. An icon the game can't load (or an entry set to `false`) falls back to a plain square (a diamond for stations).
   - `Config.WorldMapButtons = false` hides the other buttons. Tram call buttons are not marked; they are at the tram stations.
 - **Employee Locator:** the map shows where you are only while you carry an Employee Locator (the trinket or the watch, anywhere in your equipment, hotbar or backpack). Without one there is no marker and no distances to waypoints or your bed; the map stays where you last had a locator (or in the middle of the facility) and you can still pan, zoom and add waypoints at the cross. Areas you walk through are still remembered. `Config.MapNeedsLocator = false` always shows your position.
 - **Key help:** while the map is open, a box in its top-right corner lists every map key and what it does, so you don't have to remember them. `Config.WorldMapKeyHelp = false` hides it; the main keys then go in the footer.
-- **Legend:** a box in the map's bottom-left corner says what each colour and symbol means, with the same icons as the map: you, other players, your bed, your dropped bag, waypoints, tram track and stations, the radiation leak and fog buttons, recall buttons, keypads (locked and opened), and faded floors. `L` hides or shows it; `Config.WorldMapLegend = false` starts with it hidden. Rows for markers you have turned off are left out.
+- **Legend:** a box in the map's bottom-left corner says what each colour and symbol means, with the same icons as the map: you, other players, your bed, your dropped bag, waypoints, tram track and stations, the radiation leak and fog buttons, recall buttons, keypads, and faded floors. `L` hides or shows it; `Config.WorldMapLegend = false` starts with it hidden. Rows for markers you have turned off are left out.
 - **Waypoints:** press `P` to mark a spot. It goes where you stand. To place it elsewhere, pan with the arrows first; a small pink cross shows the view centre while you are panned.
   - Each waypoint is a pink diamond with its number and its distance from you, such as "2  140 m". Waypoints outside the view stay at the map edge in their direction, dimmed.
   - In the 3D view, each waypoint's number and distance float over its spot in pink, drawn on top of walls so you can find it from anywhere, such as "2  140 m  up". "up" or "down" is added when it is more than 3 m above or below you. A waypoint placed on a panned map has no height, so its marker floats at your height. Without an Employee Locator only the number is shown.

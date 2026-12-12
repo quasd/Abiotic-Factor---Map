@@ -72,7 +72,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 | `M` | show / hide the map |
 | `Esc` | close the map (while it is open) |
 | `Page Up` / `Page Down` or mouse wheel | zoom |
-| arrow keys | pan (`Home` centres on you again) |
+| arrow keys or moving the mouse | pan (`Home` centres on you again) |
 | `L` | show / hide the colour legend |
 | `P` | add a waypoint where you stand (or at the view centre after panning); its number and distance also float over the spot in the 3D view |
 | `Del` / `Ctrl+Del` | remove the nearest waypoint / all waypoints |
@@ -82,7 +82,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 - **What the map shows:** areas you have walked through, and every sector whose paper map you have picked up.
 - **Your bed** shows with a bed icon and its distance. The mod remembers where it last saw it, so it shows from anywhere.
 - **Your dropped bag:** when you die, the bag you leave behind shows as a red skull with its distance until you pick it up. If a marker stays after the bag is gone, centre the map on it and press `Del`.
-- **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey). Zoomed out, it shows just the item, such as "Hacker T3". Keypads you have already opened turn grey.
+- **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey). Zoomed out, it shows just the item, such as "Hacker T3". Keypads you have already opened are left off the map.
 - **You don't need to remember the keys:** while the map is open, its top-right corner lists them all.
 - **Legend:** the box in the map's bottom-left corner says what each colour means. `L` hides or shows it.
 - **Settings:** the file `ue4ss/Mods/AbioticMap/Scripts/config.lua`. Each setting has a comment.

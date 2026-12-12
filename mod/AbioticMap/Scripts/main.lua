@@ -1494,7 +1494,7 @@ function Legend.Rows()
         { shape = "square", mapIcon = "keypad", color = BUTTON_COLOR.keypad, text = "Keypad: its code, or the hacker named",
           on = function() return Config.WorldMapKeypads ~= false end },
         { shape = "square", mapIcon = "keypadOpen", color = BUTTON_COLOR.keypad_open, text = "Keypad you have opened",
-          on = function() return Config.WorldMapKeypads ~= false end },
+          on = function() return Config.WorldMapKeypads ~= false and Config.WorldMapOpenedKeypads == true end },
         { shape = "faded", color = { R = 0.55, G = 0.6, B = 0.62, A = 0.4 }, text = "Faded: another floor" },
     }
 end
@@ -1580,6 +1580,7 @@ function KeyHelp.Rows()
         { keys = K(k.RemoveWaypoint), text = "remove the nearest waypoint" },
         { keys = "Ctrl+" .. K(k.RemoveWaypoint), text = "remove all waypoints" },
     }
+    if Config.MousePan ~= false then table.insert(rows, 3, { keys = "Mouse", text = "pan (move the mouse)" }) end
     if k.Legend then rows[#rows + 1] = { keys = K(k.Legend), text = "colour legend on / off" } end
     if k.Nameplates then rows[#rows + 1] = { keys = K(k.Nameplates), text = "nameplates on / off" } end
     rows[#rows + 1] = { keys = K(k.Toggle) .. (k.Close and k.Close ~= k.Toggle and (" / " .. K(k.Close)) or ""),
@@ -1904,6 +1905,12 @@ local function RefreshWorld(ui, pawn)
                 local x, y = (bt.b.u - cu) * k, (bt.b.v - cv) * k
                 local on = ButtonKindOn(bt.b.kind) and math.abs(x) < halfW and math.abs(y) < halfH
                     and near(bt.layers)
+                -- an opened keypad is left off the map (nothing left to unlock),
+                -- or shown grey without a name with Config.WorldMapOpenedKeypads
+                if on and bt.b.kind == "keypad" and Config.WorldMapOpenedKeypads ~= true
+                        and Keypads.IsOpen(bt.b) then
+                    on = false
+                end
                 local sz = bt.icon and bs * 1.7 or bs
                 local off = (sz + bs) / 2   -- marker centre to name
                 if on then
@@ -1911,7 +1918,6 @@ local function RefreshWorld(ui, pawn)
                     bt.slot:SetPosition({ X = x, Y = y })
                 end
                 Show(bt.img, on)
-                -- an opened keypad: grey, no name (nothing left to unlock)
                 local open = on and bt.b.kind == "keypad" and Keypads.IsOpen(bt.b)
                 if on and bt.b.kind == "keypad" and bt.open ~= open then
                     bt.img:SetColorAndOpacity(open and BUTTON_COLOR.keypad_open or BUTTON_COLOR.keypad)
@@ -2125,6 +2131,9 @@ local function RefreshWorld(ui, pawn)
 end
 
 local WheelTick   -- mouse wheel on the map; defined with the actions below
+local MouseTick   -- mouse movement pans the map; defined with the actions below
+local Mouse = { hooked = false, tries = 0, du = 0, dv = 0, pc = nil, seen = false }
+local MouseRelease
 local Wheel = { hooked = {}, tries = 0, ticks = 0 }
 
 local function ShowMessage(ui, title, text)
@@ -2168,6 +2177,7 @@ local function Refresh()
     end
 
     if WheelTick then WheelTick(pawn) end
+    if MouseTick then MouseTick(pawn) end
     State.tick = State.tick + 1
     if State.tick % 15 == 1 then
         UpdateLayout(false)
@@ -2764,6 +2774,7 @@ local function SetVisible(on)
         -- Keep the widget (collapsed) and reuse it on the next show; it is only
         -- rebuilt when it became invalid (new world).
         ExecuteInGameThread(function()
+            if not State.visible then MouseRelease() end
             if Valid(State.widget) and not State.visible then
                 pcall(function() State.widget:SetVisibility(VIS_COLLAPSED) end)
                 State.widgetHidden = true
@@ -2849,6 +2860,88 @@ WheelTick = function(pawn)
     else
         Wheel.last = HotbarIndex(pawn)
     end
+end
+
+-- Mouse movement on the open map pans it, and the camera stays still. The
+-- player blueprint's look events (InpAxisEvt_Turn / _LookUp, every frame)
+-- are hooked to add up the movement; look input is ignored while the map is
+-- open (SetIgnoreLookInput, given back when it closes).
+local function OnLook(axis)
+    return function(_, value)
+        if not State.visible or Config.MousePan == false then return end
+        local v = 0
+        pcall(function() v = value:get() end)
+        if type(v) ~= "number" or v ~= v then return end
+        if axis == "u" then Mouse.du = Mouse.du + v else Mouse.dv = Mouse.dv + v end
+    end
+end
+
+-- The look event names end in a number that differs per build: find them.
+local function FindLookEvents(pawn)
+    local found = {}
+    local cls
+    pcall(function() cls = pawn:GetClass() end)
+    for _ = 1, 4 do
+        if not Valid(cls) then break end
+        pcall(function()
+            cls:ForEachFunction(function(fn)
+                local name = fn:GetFName():ToString()
+                for _, a in ipairs({ { "u", "^InpAxisEvt_Turn_K2Node" }, { "v", "^InpAxisEvt_LookUp_K2Node" } }) do
+                    if not found[a[1]] and name:find(a[2]) then
+                        found[a[1]] = (fn:GetFullName():gsub("^%S+%s+", ""))
+                    end
+                end
+            end)
+        end)
+        if found.u and found.v then break end
+        local super
+        pcall(function() super = cls:GetSuperStruct() end)
+        cls = super
+    end
+    return found
+end
+
+-- Give look input back (map closed, mouse panning off, or a new world).
+MouseRelease = function()
+    if Mouse.pc and Valid(Mouse.pc) then
+        pcall(function() Mouse.pc:SetIgnoreLookInput(false) end)
+    end
+    Mouse.pc, Mouse.du, Mouse.dv = nil, 0, 0
+end
+
+-- Called from Refresh (game thread) while the map is open.
+MouseTick = function(pawn)
+    if Config.MousePan == false then MouseRelease() return end
+    if not Mouse.hooked and Mouse.tries < 3 then
+        Mouse.tries = Mouse.tries + 1   -- the class is loaded once a player exists
+        local ev = FindLookEvents(pawn)
+        if ev.u and ev.v then
+            local ok1, e1 = pcall(RegisterHook, ev.u, OnLook("u"))
+            local ok2, e2 = pcall(RegisterHook, ev.v, OnLook("v"))
+            Mouse.hooked = ok1 and ok2
+            Log("mouse pan: %s (%s, %s)", Mouse.hooked and "hooked the look events" or "cannot hook",
+                ok1 and ev.u or tostring(e1), ok2 and ev.v or tostring(e2))
+        else
+            Log("mouse pan: look events not found on %s", pawn:GetFullName())
+        end
+    end
+    if not Mouse.hooked then return end
+    local pc = GetLocalPC()
+    if pc and not (Mouse.pc and SameObject(Mouse.pc, pc)) then
+        MouseRelease()
+        if pcall(function() pc:SetIgnoreLookInput(true) end) then Mouse.pc = pc end
+    end
+    local du, dv = Mouse.du, Mouse.dv
+    Mouse.du, Mouse.dv = 0, 0
+    if du == 0 and dv == 0 then return end
+    if not Mouse.seen then
+        Mouse.seen = true
+        Log("mouse pan: first movement (turn %.2f, look up %.2f)", du, dv)
+    end
+    -- Moving the mouse moves the view the same way, like looking around.
+    local f = (State.worldSpan or 12000) * 0.004 * (Config.MousePanSpeed or 1)
+    State.panU = State.panU + du * f
+    State.panV = State.panV + dv * f * (Config.MousePanInvertY and -1 or 1)
 end
 
 local function Recentre()
