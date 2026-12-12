@@ -44,6 +44,19 @@ Config.BedIcon = "/Game/Textures/GUI/Icons/icon_bed.icon_bed"
 -- (remembered in deathbags.lua). Del on the map also removes the nearest one.
 Config.WorldMapDeathBag = true
 Config.DeathBagIcon = "/Game/Textures/GUI/icon_sadskull.icon_sadskull"
+-- The game's icons used for map markers and the legend, tinted with the
+-- marker colours. An icon that cannot be loaded falls back to a plain shape;
+-- set an entry to false to always use the shape.
+Config.MapIcons = {
+    tramStation = "/Game/Textures/GUI/Icons/icon_train.icon_train",
+    vehicle = "/Game/Textures/GUI/Icons/icon_suv_64.icon_suv_64",
+    cart = "/Game/Textures/GUI/Icons/icon_suv_64.icon_suv_64",
+    keypad = "/Game/Textures/GUI/Icons/icon_keypad_white.icon_keypad_white",
+    keypadOpen = "/Game/Textures/GUI/Icons/icon_unlock.icon_unlock",
+    RadLeak = "/Game/Textures/GUI/icon_radiation.icon_radiation",
+    Fog = "/Game/Textures/GUI/SectorIcons/icon_fog_128.icon_fog_128",
+    weather = "/Game/Textures/GUI/Icons/icon_warning.icon_warning",   -- other weather events
+}
 
 -- Overlay layout. The map has a 2:1 aspect and is fitted to the
 -- viewport (in Slate units, so it follows the game's DPI scaling) inside a

@@ -762,7 +762,14 @@ do
     assert(lastCall(seg1.__name, "SetRenderTransformAngle").args[1] == 0, "horizontal track")
     local a2 = lastCall(seg2.__name, "SetRenderTransformAngle").args[1]
     assert(math.abs(a2 - math.deg(math.atan(500, 2000))) < 1e-6, "sloped track angle " .. a2)
-    assert(lastCall(station.__name, "SetRenderTransformAngle").args[1] == 45, "station diamond")
+    do   -- stations, buttons and keypads use the game's icons (Config.MapIcons)
+        local function brush(img) local c = lastCall(img.__name, "SetBrushFromTexture"); return c and c.args[1].__name end
+        assert(tostring(brush(station)):find("icon_train", 1, true) and not lastCall(station.__name, "SetRenderTransformAngle"),
+            "station: train icon, not turned: " .. tostring(brush(station)))
+        assert(tostring(brush(created[ci + 11])):find("icon_suv_64", 1, true), "vehicle recall: car icon")
+        assert(tostring(brush(created[ci + 13])):find("icon_radiation", 1, true), "radiation leak: radiation icon")
+        assert(tostring(brush(created[ci + 17])):find("icon_keypad_white", 1, true), "keypad: keypad icon")
+    end
     local vehBtn, vehTxt = created[ci + 11], created[ci + 12]
     local wxBtn, wxTxt = created[ci + 13], created[ci + 14]
     local cartBtn, cartTxt = created[ci + 15], created[ci + 16]
@@ -793,6 +800,8 @@ do
         World.keypads = { kp }
         press("KEY_M"); press("KEY_M"); frames(2)   -- reopening scans the keypads
         assert(visible(kpBtn) and color(kpBtn).R < 0.5, "opened keypad grey")
+        assert(lastCall(kpBtn.__name, "SetBrushFromTexture").args[1].__name:find("icon_unlock", 1, true),
+            "opened keypad: unlock icon")
         assert(not visible(kpTxt), "opened keypad has no name")
         assert(visible(gkTxt) or color(created[ci + 19]).R == 1, "the other keypad stays orange")
         local f = assert(io.open(tmp .. "/AbioticMap/keypads.lua"))
@@ -810,15 +819,21 @@ do
     -- Legend: a box in the map's bottom-left corner naming each colour; L toggles it
     local lgBg = created[ci + 25]
     local function legendRow(text)
-        for j = ci + 26, ci + 26 + 2 * 12, 2 do
+        for j = ci + 26, ci + 26 + 2 * 14, 2 do
             if lastText(created[j + 1]) == text then return created[j], created[j + 1] end
         end
     end
     assert(visible(lgBg), "legend shown by default")
-    for _, t in ipairs({ "You", "Your bed", "Tram track", "Tram station", "Button: ends a weather event",
+    for _, t in ipairs({ "You", "Your bed", "Tram track", "Tram station", "Button: ends a radiation leak", "Button: ends fog",
                          "Keypad: its code, or the hacker named", "Faded: another floor" }) do
         local img, tb = legendRow(t)
         assert(tb and visible(img) and visible(tb), "legend row: " .. t)
+    end
+    for t, icon in pairs({ ["Tram station"] = "icon_train", ["Button: ends fog"] = "icon_fog_128",
+                           ["Keypad you have opened"] = "icon_unlock", You = "icon_objective_circle" }) do
+        local img = legendRow(t)
+        local c = lastCall(img.__name, "SetBrushFromTexture")
+        assert(c and c.args[1].__name:find(icon, 1, true), "legend row " .. t .. " uses " .. icon)
     end
     local wimg, wtb = legendRow("Waypoint (P add, Del remove)")
     assert(wtb and visible(wtb), "waypoint legend row names the keys")
@@ -835,9 +850,9 @@ do
     assert(visible(lgBg), "L shows it again")
 
     -- Key help: every map key listed in the top-right corner while the map is open
-    local khBg = created[ci + 50]
+    local khBg = created[ci + 52]
     local function keyRow(keys)
-        for j = ci + 51, ci + 51 + 2 * 12, 2 do
+        for j = ci + 53, ci + 53 + 2 * 12, 2 do
             if lastText(created[j]) == keys then return created[j], created[j + 1] end
         end
     end

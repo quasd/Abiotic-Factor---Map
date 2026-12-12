@@ -54,6 +54,14 @@ local BUTTON_COLOR = {
 }
 local WEATHER_NAMES = { RadLeak = "Radiation leak", Fog = "Fog", Blackout = "Blackout",
     ColdSnap = "Cold snap", Spores = "Spores", BlackFog = "Black fog" }
+-- The Config.MapIcons entry for a button marker (open: an opened keypad).
+local function ButtonIcon(b, open)
+    if b.kind == "keypad" then return open and "keypadOpen" or "keypad" end
+    if b.kind == "weather" then
+        return b.weather and (Config.MapIcons or {})[b.weather] and b.weather or "weather"
+    end
+    return b.kind
+end
 -- The name beside a button marker. short: the version shown when zoomed out
 -- (what a keypad needs, what a recall button calls).
 local function ButtonLabel(b, short)
@@ -167,6 +175,27 @@ local function FindOrLoad(objectPath)
         if o then return o end
     end
     return nil
+end
+
+-- A marker icon from Config.MapIcons (cached; nil when off or not loadable).
+local IconCache = {}
+local function MapIcon(name)
+    local path = name and (Config.MapIcons or {})[name]
+    if not path then return nil end
+    local c = IconCache[path]
+    if c == nil then
+        c = FindOrLoad(path) or false
+        IconCache[path] = c
+    end
+    if c and not Valid(c) then IconCache[path] = nil; return nil end
+    return c or nil
+end
+-- Put icon `name` on an image; false when it has none (keep the plain shape).
+local function SetIcon(img, name)
+    local tex = MapIcon(name)
+    if not tex then return false end
+    img:SetBrushFromTexture(tex, false)
+    return true
 end
 
 local function ToStr(v)
@@ -1445,8 +1474,8 @@ function Legend.Rows()
     local K = KeyLabel
     local function buttons() return Config.WorldMapButtons ~= false end
     return {
-        { shape = "square", color = Config.MarkerColor, text = "You" },
-        { shape = "square", color = Config.OtherPlayerColor,
+        { shape = "icon", icon = Config.MarkerTexture, color = Config.MarkerColor, text = "You" },
+        { shape = "icon", icon = Config.MarkerTexture, color = Config.OtherPlayerColor,
           text = Config.RequirePager ~= "off" and "Other players (needs a pager locator)" or "Other players" },
         { shape = "icon", color = Bed.color, text = "Your bed",
           on = function() return Config.WorldMapBed ~= false end },
@@ -1457,13 +1486,14 @@ function Legend.Rows()
           text = string.format("Waypoint (%s add, %s remove)", K(Config.Keys.Waypoint), K(Config.Keys.RemoveWaypoint)) },
         { shape = "bar", color = TRAM_COLOR, text = "Tram track",
           on = function() return Config.WorldMapTram ~= false end },
-        { shape = "diamond", color = Style.Lit, text = "Tram station",
+        { shape = "diamond", mapIcon = "tramStation", color = Style.Lit, text = "Tram station",
           on = function() return Config.WorldMapTram ~= false end },
-        { shape = "square", color = BUTTON_COLOR.weather, text = "Button: ends a weather event", on = buttons },
-        { shape = "square", color = BUTTON_COLOR.vehicle, text = "Button: recalls a vehicle or cart", on = buttons },
-        { shape = "square", color = BUTTON_COLOR.keypad, text = "Keypad: its code, or the hacker named",
+        { shape = "square", mapIcon = "RadLeak", color = BUTTON_COLOR.weather, text = "Button: ends a radiation leak", on = buttons },
+        { shape = "square", mapIcon = "Fog", color = BUTTON_COLOR.weather, text = "Button: ends fog", on = buttons },
+        { shape = "square", mapIcon = "vehicle", color = BUTTON_COLOR.vehicle, text = "Button: recalls a vehicle or cart", on = buttons },
+        { shape = "square", mapIcon = "keypad", color = BUTTON_COLOR.keypad, text = "Keypad: its code, or the hacker named",
           on = function() return Config.WorldMapKeypads ~= false end },
-        { shape = "square", color = BUTTON_COLOR.keypad_open, text = "Keypad you have opened",
+        { shape = "square", mapIcon = "keypadOpen", color = BUTTON_COLOR.keypad_open, text = "Keypad you have opened",
           on = function() return Config.WorldMapKeypads ~= false end },
         { shape = "faded", color = { R = 0.55, G = 0.6, B = 0.62, A = 0.4 }, text = "Faded: another floor" },
     }
@@ -1478,11 +1508,14 @@ function Legend.Build(ui, clip)
     Show(lg.bg, false)
     for _, r in ipairs(Legend.Rows()) do
         local img = NewWidget("/Script/UMG.Image", tree)
-        if r.shape == "icon" then
+        local shape = r.shape
+        if shape == "icon" then
             local tex = FindOrLoad(r.icon or Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed")
             if tex then img:SetBrushFromTexture(tex, false) end
+        elseif r.mapIcon and SetIcon(img, r.mapIcon) then
+            shape = "icon"   -- the same icon as on the map
         end
-        if r.shape == "diamond" then img:SetRenderTransformAngle(45) end
+        if shape == "diamond" then img:SetRenderTransformAngle(45) end
         img:SetColorAndOpacity(r.color)
         local slot = Place(clip, img, 1101)
         Show(img, false)
@@ -1491,7 +1524,7 @@ function Legend.Build(ui, clip)
         tslot:SetAutoSize(true)
         SetText(tb, r.text)
         Show(tb, false)
-        lg.rows[#lg.rows + 1] = { row = r, img = img, slot = slot, tb = tb, tslot = tslot }
+        lg.rows[#lg.rows + 1] = { row = r, shape = shape, img = img, slot = slot, tb = tb, tslot = tslot }
     end
     return lg
 end
@@ -1520,7 +1553,7 @@ function Legend.Refresh(lg, halfW, halfH, size)
     local sx = x0 + pad + sw / 2
     for i, lr in ipairs(rows) do
         local y = y0 + pad + (i - 0.5) * lineH
-        local shape = lr.row.shape
+        local shape = lr.shape
         local w, h = sw, sw
         if shape == "bar" then w, h = sw * 1.4, math.max(2, sw * 0.3)
         elseif shape == "diamond" then w, h = sw * 0.75, sw * 0.75
@@ -1652,17 +1685,20 @@ local function BuildWorld(ui)
         local img = NewWidget("/Script/UMG.Image", tree)
         local slot = Place(w.clip, img, 501)
         img:SetColorAndOpacity(Style.Lit)
-        img:SetRenderTransformAngle(45)
+        local icon = SetIcon(img, "tramStation")   -- else a small diamond
+        if not icon then img:SetRenderTransformAngle(45) end
         Show(img, false)
-        w.tramStations[#w.tramStations + 1] = { img = img, slot = slot, u = st[1], v = st[2],
+        w.tramStations[#w.tramStations + 1] = { img = img, slot = slot, u = st[1], v = st[2], icon = icon,
             layers = WV.LayersAt(WorldLayers, WorldMap.uu, st[1], st[2], TRAM_MARGIN) }
     end
-    -- Buttons: a square marker and a short name beside it.
+    -- Buttons: the game's icon for the kind (a square if it cannot be loaded)
+    -- and a short name beside it.
     w.buttons = {}
     for _, b in ipairs(Buttons) do
         local img = NewWidget("/Script/UMG.Image", tree)
         local slot = Place(w.clip, img, 502)
         img:SetColorAndOpacity(BUTTON_COLOR[b.kind] or Style.Lit)
+        local icon = SetIcon(img, ButtonIcon(b))
         Show(img, false)
         local tb = NewWidget("/Script/UMG.TextBlock", tree)
         local tslot = Place(w.clip, tb, 1001, 0, 0.5)
@@ -1670,7 +1706,7 @@ local function BuildWorld(ui)
         SetText(tb, ButtonLabel(b))
         Show(tb, false)
         if b.kind == "keypad" then b.key = Keypads.Key(b) end
-        w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b, text = ButtonLabel(b),
+        w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b, text = ButtonLabel(b), icon = icon,
             layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
     end
     -- Bed: the game's bed icon (a plain square if it cannot be loaded) and a label.
@@ -1808,7 +1844,8 @@ local function RefreshWorld(ui, pawn)
         local x, y = (st.u - cu) * k, (st.v - cv) * k
         local on = tramOn and math.abs(x) < halfW and math.abs(y) < halfH and near(st.layers)
         if on then
-            st.slot:SetSize({ X = ds, Y = ds })
+            local sz = st.icon and ds * 1.8 or ds
+            st.slot:SetSize({ X = sz, Y = sz })
             st.slot:SetPosition({ X = x, Y = y })
         end
         Show(st.img, on)
@@ -1867,8 +1904,10 @@ local function RefreshWorld(ui, pawn)
                 local x, y = (bt.b.u - cu) * k, (bt.b.v - cv) * k
                 local on = ButtonKindOn(bt.b.kind) and math.abs(x) < halfW and math.abs(y) < halfH
                     and near(bt.layers)
+                local sz = bt.icon and bs * 1.7 or bs
+                local off = (sz + bs) / 2   -- marker centre to name
                 if on then
-                    bt.slot:SetSize({ X = bs, Y = bs })
+                    bt.slot:SetSize({ X = sz, Y = sz })
                     bt.slot:SetPosition({ X = x, Y = y })
                 end
                 Show(bt.img, on)
@@ -1876,6 +1915,7 @@ local function RefreshWorld(ui, pawn)
                 local open = on and bt.b.kind == "keypad" and Keypads.IsOpen(bt.b)
                 if on and bt.b.kind == "keypad" and bt.open ~= open then
                     bt.img:SetColorAndOpacity(open and BUTTON_COLOR.keypad_open or BUTTON_COLOR.keypad)
+                    if bt.icon then SetIcon(bt.img, ButtonIcon(bt.b, open)) end
                     bt.open = open
                 end
                 local text = ButtonLabel(bt.b, not full)
@@ -1883,12 +1923,12 @@ local function RefreshWorld(ui, pawn)
                 local y1, y2 = y - textH / 2, y + textH / 2
                 local left   -- nil: no room for the name; else which side of the marker
                 if on and not open then
-                    if x + bs + tw < halfW and free(x + bs, y1, x + bs + tw, y2) then left = false
-                    elseif x - bs - tw > -halfW and free(x - bs - tw, y1, x - bs, y2) then left = true end
+                    if x + off + tw < halfW and free(x + off, y1, x + off + tw, y2) then left = false
+                    elseif x - off - tw > -halfW and free(x - off - tw, y1, x - off, y2) then left = true end
                 end
                 local label = left ~= nil
                 if label then
-                    local x1 = left and x - bs - tw or x + bs
+                    local x1 = left and x - off - tw or x + off
                     taken[#taken + 1] = { x1, y1, x1 + tw, y2 }
                     if bt.text ~= text then SetText(bt.tb, text); bt.text = text end
                     if bt.size ~= bsize then
@@ -1899,7 +1939,7 @@ local function RefreshWorld(ui, pawn)
                         Align(bt.tslot, bt.tb, left and 1 or 0, 0.5)
                         bt.left = left
                     end
-                    bt.tslot:SetPosition({ X = left and x - bs or x + bs, Y = y })
+                    bt.tslot:SetPosition({ X = left and x - off or x + off, Y = y })
                 end
                 Show(bt.tb, label)
             end
