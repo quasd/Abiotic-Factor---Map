@@ -1085,6 +1085,24 @@ function NPC.Update(pawn, scan)
 end
 
 -- The NPCs to draw in the current world, sorted by id (stable widget use).
+-- Icon and colour of an NPC marker (vendor or not). Textures cached per world.
+NPC.tex = {}
+function NPC.SetIcon(wg, vendor)
+    State.Mark("npc icon find")
+    local path = vendor and (Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase")
+        or (Config.NPCIcon or "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave")
+    local tex = NPC.tex[path]
+    if not Valid(tex) then
+        tex = FindOrLoad(path)
+        NPC.tex[path] = tex
+    end
+    State.Mark("npc icon")
+    if tex then wg.img:SetBrushFromTexture(tex, false) end
+    State.Mark("npc color")
+    wg.img:SetColorAndOpacity(vendor and NPC.vendorColor or NPC.color)
+    wg.vendor, wg.size = vendor, nil
+end
+
 function NPC.Shown()
     local mode = NPC.Mode()
     local wt = mode and NPC.key and NPC.worlds[NPC.key]
@@ -2746,6 +2764,8 @@ local function RefreshWorld(ui, pawn)
                 State.Mark("npc new")
                 wg = {}
                 wg.img = NewWidget("/Script/UMG.Image", ui.tree)
+                NPC.SetIcon(wg, e.vendor)   -- before it is on the canvas, like the bag markers
+                State.Mark("npc new")
                 wg.slot = Place(w.content, wg.img, 503)
                 wg.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
                 wg.tslot = Place(w.content, wg.tb, 1002, 0, 0.5)
@@ -2754,12 +2774,7 @@ local function RefreshWorld(ui, pawn)
                 State.Mark("npc widgets")
             end
             if wg.vendor ~= e.vendor then
-                State.Mark("npc icon")
-                local tex = FindOrLoad(e.vendor and (Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase")
-                    or (Config.NPCIcon or "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave"))
-                if tex then wg.img:SetBrushFromTexture(tex, false) end
-                wg.img:SetColorAndOpacity(e.vendor and NPC.vendorColor or NPC.color)
-                wg.vendor, wg.size = e.vendor, nil
+                NPC.SetIcon(wg, e.vendor)
                 State.Mark("npc widgets")
             end
             State.Size(wg.slot, nsz, nsz)

@@ -1257,6 +1257,13 @@ do
             if c and c.args[1].__name:find("icon_suitcase", 1, true) then tradeImg = created[i] end
         end
         assert(tradeImg and visible(tradeImg), "vendor drawn with the suitcase icon")
+        -- icon set before the marker goes on the map canvas (as bags do); after, it stalled ~22 ms each
+        local brushAt, placedAt
+        for i, c in ipairs(calls) do
+            if c.obj == tradeImg.__name and c.m == "SetBrushFromTexture" then brushAt = brushAt or i end
+            if c.m == "AddChildToCanvas" and c.args[1] == tradeImg then placedAt = placedAt or i end
+        end
+        assert(brushAt and placedAt and brushAt < placedAt, "NPC icon set before placing")
         now = now + 20
         World.loc = { X = 0, Y = 0, Z = 100 }
         step()
