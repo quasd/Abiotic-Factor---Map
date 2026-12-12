@@ -1251,6 +1251,17 @@ do
     assert(txt:find("Facility_Lab", 1, true), "visit saved")
     assert(visible(seg2), "lab track shown after the visit")
     assert(visible(station), "lab station shown after the visit: mapH " .. slotCall(clip, "SetSize").Y)
+    do   -- a plate behind the station icon keeps the track from showing through it
+        local plate
+        for i = ci + 1, #created do
+            local c = lastCall(created[i].__name, "SetColorAndOpacity")
+            if c and c.args[1].R == 0.03 and c.args[1].G == 0.05 then plate = created[i]; break end
+        end
+        assert(plate and visible(plate), "station plate shown with the station")
+        assert(slotCall(plate, "SetZOrder") == 501 and slotCall(station, "SetZOrder") == 502,
+            "plate between the track and the icon")
+        assert(slotCall(plate, "SetPosition").X == slotCall(station, "SetPosition").X, "plate under the icon")
+    end
     assert(visible(wxBtn) and visible(wxTxt), "weather button shown after the visit")
     do
         local k = slotCall(clip, "SetSize").X / 6300

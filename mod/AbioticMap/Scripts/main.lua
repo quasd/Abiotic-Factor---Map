@@ -42,6 +42,7 @@ local Visited = LoadTableFile(VisitedPath)
 -- Tram tracks and stations (tools/tram_lines.py), drawn over the layers.
 local TramLines = LoadTableFile(ScriptDir .. "/tramlines.lua")
 local TRAM_COLOR = { R = 1, G = 0.72, B = 0.15, A = 0.9 }
+local STATION_PLATE = { R = 0.03, G = 0.05, B = 0.06, A = 0.85 }   -- behind tram station icons
 local TRAM_MARGIN = 1500   -- track this close to a revealed level's box is shown
 -- Useful buttons (tools/map_buttons.py): weather stop, vehicle and cart recall.
 local Buttons = LoadTableFile(ScriptDir .. "/buttons.lua")
@@ -1693,7 +1694,7 @@ local function BuildWorld(ui)
     end
     for _, st in ipairs(TramLines.stations or {}) do
         local img = NewWidget("/Script/UMG.Image", tree)
-        local slot = Place(w.content, img, 501)
+        local slot = Place(w.content, img, 502)   -- above its plate (501) and the track (500)
         img:SetColorAndOpacity(Style.Lit)
         local icon = SetIcon(img, "tramStation")   -- else a small diamond
         if not icon then img:SetRenderTransformAngle(45) end
@@ -1749,6 +1750,16 @@ local function BuildWorld(ui)
     end
     w.legend = Legend.Build(ui, w.clip)
     w.keyHelp = KeyHelp.Build(ui, w.clip)
+    -- The train icon has see-through gaps; a dark plate behind it keeps the
+    -- track from showing through. (Made last, so the widget order above stays.)
+    for _, st in ipairs(w.tramStations) do
+        if st.icon then
+            st.plate = NewWidget("/Script/UMG.Image", tree)
+            st.plateSlot = Place(w.content, st.plate, 501)
+            st.plate:SetColorAndOpacity(STATION_PLATE)
+            Show(st.plate, false)
+        end
+    end
     ui.world = w
     local L = State.layout
     if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
@@ -1875,8 +1886,13 @@ local function RefreshWorld(ui, pawn)
             local sz = st.icon and ds * 1.8 or ds
             st.slot:SetSize({ X = sz, Y = sz })
             st.slot:SetPosition({ X = x, Y = y })
+            if st.plate then
+                st.plateSlot:SetSize({ X = sz * 1.15, Y = sz * 1.15 })
+                st.plateSlot:SetPosition({ X = x, Y = y })
+            end
         end
         Show(st.img, on)
+        if st.plate then Show(st.plate, on) end
     end
 
     -- Legend in the bottom-left corner; button names keep clear of it.
