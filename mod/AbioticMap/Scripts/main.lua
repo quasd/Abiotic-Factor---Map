@@ -10,6 +10,7 @@
 local Config = require("config")
 local Calib = require("calib")
 local Labels = require("labels")
+local WV = require("worldview")
 
 local TAG = "[AbioticMap] "
 local function Log(fmt, ...)
@@ -34,6 +35,16 @@ local function LoadTableFile(path)
 end
 
 local DefaultPoints = LoadTableFile(ScriptDir .. "/calibration_defaults.lua")
+
+-- Facility map: one seamless map drawn offline from level geometry
+-- (tools/render_world_map.py): PNG layers in <mod>/worldmap, placement in
+-- Scripts/worldmap.lua. Levels are revealed by found maps or by visiting them.
+local WorldMap = LoadTableFile(ScriptDir .. "/worldmap.lua")
+local WorldLayers = WorldMap.layers or {}
+local WorldMapDir = ModDir .. "/worldmap/"
+local VisitedPath = ModDir .. "/visited.lua"
+local Visited = LoadTableFile(VisitedPath)
+local function WorldOn() return Config.WorldMap ~= false and #WorldLayers > 0 end
 local UserPoints = LoadTableFile(UserCalibPath)
 local Transforms = {}
 
@@ -132,6 +143,9 @@ local State = {
     pc = nil,
     others = {}, otherRows = {}, selfPager = false,
     overview = false,       -- all calibrated sectors in world position
+    world = nil,            -- facility map view (nil: Config.DefaultView decides)
+    worldSpan = nil,        -- facility map zoom: world units across the map width
+    panU = 0, panV = 0,     -- facility map pan from the player (world units)
 }
 
 -- Nameplates over other players' heads (a second, separate overlay widget).
@@ -676,6 +690,10 @@ local function ApplyLayout(ui, L)
     L.labelMaxW = L.mapW * 0.22
     SetTextBox(ui.statusSlot, ui.status, L.statusW, L.statusH, 0, L.footerY)
     SetWrap(ui.status, L.statusW)
+    if ui.world then
+        SetBox(ui.world.clipSlot, L.mapW, L.mapH, 0, L.mapY)
+        ui.world.labelSize = nil   -- restyle labels on the next refresh
+    end
     ui.statusText, ui.statusSize = nil, nil   -- restyle on the next SetStatus
 end
 
@@ -723,7 +741,7 @@ local function BuildOverlay()
     if not widget then return nil, tree end
 
     local ui = {}
-    ui.root = root
+    ui.root, ui.tree = root, tree
 
     -- Dim the game behind the map.
     ui.bg = NewWidget("/Script/UMG.Image", tree)
@@ -840,6 +858,7 @@ local function EnsureOverlay()
 end
 
 local TexCache = {}
+local WorldTex, WorldTexFailed = {}, {}   -- facility map layer textures by index
 local function MapTexture(row)
     local m = MapsByRow[row]
     if not m then return nil end
@@ -1061,6 +1080,7 @@ local function ResetWorldState()
     State.tick = 0
     State.layout = nil
     TexCache = {}
+    WorldTex, WorldTexFailed = {}, {}
     State.others, State.otherRows, State.selfPager = {}, {}, false
     if Valid(Plates.widget) then pcall(function() Plates.widget:RemoveFromParent() end) end
     Plates.widget, Plates.ui, Plates.hidden, Plates.info = nil, nil, false, {}
@@ -1122,6 +1142,208 @@ local function RefreshOverview(ui, pawn)
         KeyLabel(Config.Keys.Overview), KeyLabel(Config.Keys.FollowMe), KeyLabel(Config.Keys.Toggle)))
 end
 
+
+------------------------------------------------------------------------------
+-- Facility map: the seamless map drawn from level geometry
+------------------------------------------------------------------------------
+local function SaveVisited()
+    local f, err = io.open(VisitedPath, "w")
+    if not f then
+        Log("cannot write %s: %s", VisitedPath, tostring(err))
+        return
+    end
+    local names = {}
+    for k in pairs(Visited) do names[#names + 1] = k end
+    table.sort(names)
+    f:write("-- Levels you have visited (reveal them on the facility map). Delete to reset.\nreturn {\n")
+    for _, k in ipairs(names) do f:write(string.format("    [%q] = true,\n", k)) end
+    f:write("}\n")
+    f:close()
+end
+
+local WorldLevels = {}
+for _, l in ipairs(WorldLayers) do WorldLevels[l.level] = true end
+
+-- Remember the level the player stands in (reveals it in "visited" mode).
+local function MarkVisited(level)
+    if level and WorldLevels[level] and not Visited[level] then
+        Visited[level] = true
+        Log("facility map: visited %s", level)
+        SaveVisited()
+    end
+end
+
+local function LayerRevealed(l)
+    local mode = Config.WorldMapReveal or "visited"
+    if mode == "all" then return true end
+    if l.row and IsRevealed(l.row) then return true end
+    return mode == "visited" and Visited[l.level] == true
+end
+
+-- Layer PNG loaded at runtime (KismetRenderingLibrary.ImportFileAsTexture2D).
+local function WorldTexture(i)
+    local t = WorldTex[i]
+    if Valid(t) then return t end
+    if WorldTexFailed[i] then return nil end
+    local path = (WorldMapDir .. WorldLayers[i].file):gsub("/", "\\")
+    local krl = Find("/Script/Engine.Default__KismetRenderingLibrary")
+    local ok, tex = pcall(function() return krl:ImportFileAsTexture2D(GetLocalPC(), path) end)
+    if ok and Valid(tex) then
+        WorldTex[i] = tex
+        if not State.worldTexLogged then
+            State.worldTexLogged = true
+            Log("facility map: loaded %s", path)
+        end
+        return tex
+    end
+    WorldTexFailed[i] = true
+    Log("facility map: could not load %s (%s)", path, ok and "no texture" or tostring(tex))
+    return nil
+end
+
+-- Widgets: a clipping canvas the size of the map, one image per layer and a
+-- name per sector. Built on first use.
+local function BuildWorld(ui)
+    local tree = ui.tree
+    local w = { layers = {}, labels = {} }
+    w.clip = NewWidget("/Script/UMG.CanvasPanel", tree)
+    w.clipSlot = Place(ui.root, w.clip, 3)
+    pcall(function() w.clip:SetClipping(1) end)   -- EWidgetClipping::ClipToBounds
+    for i in ipairs(WorldLayers) do
+        local img = NewWidget("/Script/UMG.Image", tree)
+        w.layers[i] = { img = img, slot = Place(w.clip, img, i) }
+        Show(img, false)
+    end
+    for i, lb in ipairs(WorldMap.labels or {}) do
+        local tb = NewWidget("/Script/UMG.TextBlock", tree)
+        local slot = Place(w.clip, tb, 1000)
+        slot:SetAutoSize(true)
+        SetText(tb, MapsByRow[lb.row] and MapsByRow[lb.row].Name or lb.row)
+        Show(tb, false)
+        w.labels[i] = { tb = tb, slot = slot, row = lb.row, u = lb.u, v = lb.v }
+    end
+    ui.world = w
+    local L = State.layout
+    if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
+    return w
+end
+
+local function HideWorld(ui)
+    if ui.world then Show(ui.world.clip, false) end
+end
+
+local function WorldSpan()
+    local lo, hi = WV.SpanLimits(WorldLayers, WorldMap.uu)
+    State.worldSpan = Clamp(State.worldSpan or Config.WorldMapSpan or 12000, lo, hi)
+    return State.worldSpan, lo, hi
+end
+
+local function RefreshWorld(ui, pawn)
+    local L = State.layout
+    local w = ui.world or BuildWorld(ui)
+    if not ui.worldOn then
+        ui.worldOn = true
+        State.shownRow, State.shownOwned = false, nil   -- sector view re-applies on return
+        Show(ui.map, false)
+        Show(ui.unknown, false)
+        HideSectors(ui)
+        ui.overviewOn = false
+        for _, d in ipairs(ui.dots) do Show(d.w, false) end
+        Show(ui.cursorH, false)
+        Show(ui.cursorV, false)
+        Show(w.clip, true)
+        SetText(ui.title, "Facility map")
+    end
+    local uu = WorldMap.uu
+    local span = WorldSpan()
+    local k = L.mapW / span
+    local loc = pawn:K2_GetActorLocation()
+    local pu, pv = WV.ToMap(loc.X, loc.Y)
+    local cu, cv = pu + State.panU, pv + State.panV
+    local halfW, halfH = L.mapW / 2, L.mapH / 2
+
+    local arr = WV.Arrange(WorldLayers, uu, loc.Z, State.level)
+    local shown = 0
+    for i, l in ipairs(WorldLayers) do
+        local lw = w.layers[i]
+        local x, y, sw, sh = WV.LayerRect(l, uu, cu, cv, k)
+        local a = arr[i].alpha
+        local onScreen = math.abs(x) - sw / 2 < halfW and math.abs(y) - sh / 2 < halfH
+        local tex = (a > 0 and onScreen and LayerRevealed(l)) and WorldTexture(i) or nil
+        if tex then
+            if not lw.lit then
+                lw.img:SetBrushFromTexture(tex, false)
+                lw.lit = true
+            end
+            lw.slot:SetSize({ X = sw, Y = sh })
+            lw.slot:SetPosition({ X = x, Y = y })
+            lw.slot:SetZOrder(arr[i].z)
+            if lw.alpha ~= a then
+                lw.alpha = a
+                lw.img:SetColorAndOpacity({ R = 1, G = 1, B = 1, A = a })
+            end
+            shown = shown + 1
+        end
+        Show(lw.img, tex ~= nil)
+    end
+
+    -- Sector names at their centre (found sectors only).
+    local size = math.floor(Clamp(L.textSize, 8, 13))
+    for _, lb in ipairs(w.labels) do
+        local x, y = (lb.u - cu) * k, (lb.v - cv) * k
+        local on = IsRevealed(lb.row) and math.abs(x) < halfW - 40 and math.abs(y) < halfH - 10
+        if on then
+            if w.labelSize ~= size then StyleText(lb.tb, size, true, Style.Title) end
+            lb.slot:SetPosition({ X = x, Y = y })
+        end
+        Show(lb.tb, on)
+    end
+    w.labelSize = size
+
+    -- The player: at the centre unless the view is panned (then clamped, dimmed).
+    local mx, my = -State.panU * k, -State.panV * k
+    local inside = math.abs(mx) <= halfW and math.abs(my) <= halfH
+    mx, my = Clamp(mx, -halfW, halfW), L.mapY + Clamp(my, -halfH, halfH)
+    ui.markerSlot:SetPosition({ X = mx, Y = my })
+    ui.marker:SetRenderTransformAngle(WV.Heading(ControlYaw()) + 90)
+    ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
+    Show(ui.marker, true)
+    State.selfX, State.selfY = mx, my
+
+    local shownPlayers = 0
+    for _, o in ipairs(State.others) do
+        if shownPlayers >= MAX_PLAYERS then break end
+        if Valid(o.pawn) and OtherVisible(o) then
+            local ol = o.pawn:K2_GetActorLocation()
+            local ou, ov = WV.ToMap(ol.X, ol.Y)
+            local ox, oy = (ou - cu) * k, (ov - cv) * k
+            if math.abs(ox) <= halfW and math.abs(oy) <= halfH then
+                shownPlayers = shownPlayers + 1
+                DrawPlayer(ui, shownPlayers, o, ox, L.mapY + oy, WV.Heading(OtherYaw(o)))
+            end
+        end
+    end
+    ShowPlayers(ui, shownPlayers, State.selfX, State.selfY)
+
+    local K = KeyLabel
+    local revealedCount = 0
+    for _, l in ipairs(WorldLayers) do if LayerRevealed(l) then revealedCount = revealedCount + 1 end end
+    local state = string.format("%d of %d areas mapped  \u{2022}  %d of %d maps found  \u{2022}  %.0f m across",
+        revealedCount, #WorldLayers, #OwnedRows(), #MapOrder, span / 100)
+    if shownPlayers > 0 then
+        state = state .. string.format("  \u{2022}  %d other player%s", shownPlayers, shownPlayers == 1 and "" or "s")
+    end
+    SetStatus(ui, state .. "\n" .. string.format("%s/%s zoom   arrows pan   %s centre   %s sector map   %s close",
+        K(Config.Keys.PrevMap), K(Config.Keys.NextMap), K(Config.Keys.FollowMe), K(Config.Keys.Overview),
+        K(Config.Keys.Toggle)))
+end
+
+local function WorldViewActive()
+    if not WorldOn() then return false end
+    if State.world == nil then State.world = (Config.DefaultView or "world") == "world" end
+    return State.world
+end
+
 local function Refresh()
     State.refreshQueued = false
     if not State.visible then return end
@@ -1150,7 +1372,17 @@ local function Refresh()
         UpdateLayout(false)
         State.owned, State.ownedKnown = ReadOwnedMaps(pawn)
         DetectSector(pawn)
+        MarkVisited(State.level)
         UpdateOthers(pawn)
+    end
+
+    if WorldViewActive() and not State.calibrating then
+        RefreshWorld(ui, pawn)
+        return
+    end
+    if ui.worldOn then
+        ui.worldOn = false
+        HideWorld(ui)
     end
 
     if State.overview then
@@ -1486,12 +1718,32 @@ local function QueueRefresh()
     end)
 end
 
+-- While the map is closed: note the level the player is in every 2 s, so the
+-- facility map can reveal visited areas.
+local function QueueExplore()
+    ExecuteInGameThread(function()
+        pcall(function()
+            local pawn = GetPawn()
+            if pawn then
+                DetectSector(pawn)
+                MarkVisited(State.level)
+            end
+        end)
+    end)
+end
+
 local function StartLoop()
     if State.loopStarted then return end
     State.loopStarted = true
+    local n = 0
+    local every = math.max(1, math.floor(2000 / math.max(Config.UpdateIntervalMs, 1)))
     LoopAsync(Config.UpdateIntervalMs, function()
+        n = n + 1
         if State.visible then QueueRefresh()
-        elseif Plates.on then QueuePlates() end
+        else
+            if Plates.on then QueuePlates() end
+            if n % every == 0 and WorldOn() and (Config.WorldMapReveal or "visited") == "visited" then QueueExplore() end
+        end
         return false
     end)
 end
@@ -1526,8 +1778,16 @@ local function ToggleNameplates()
     else ExecuteInGameThread(HidePlates) end
 end
 
+-- Facility map zoom: step < 0 zooms in.
+local function Zoom(step)
+    local span, lo, hi = WorldSpan()
+    State.worldSpan = Clamp(span * (step < 0 and 1 / 1.5 or 1.5), lo, hi)
+    QueueRefresh()
+end
+
 local function Browse(step)
     if not State.visible then return end
+    if WorldViewActive() and not State.calibrating then return Zoom(step) end
     local rows = OwnedRows()
     if #rows == 0 then return end
     local cur = CurrentViewRow()
@@ -1543,6 +1803,11 @@ end
 
 local function FollowMe()
     if not State.visible then return end
+    if WorldViewActive() and not State.calibrating then
+        State.panU, State.panV = 0, 0
+        QueueRefresh()
+        return
+    end
     State.follow = true
     State.overview = false
     QueueRefresh()
@@ -1550,6 +1815,16 @@ end
 
 local function ToggleOverview()
     if not State.visible then return end
+    if WorldOn() then
+        -- Facility map <-> paper map of the sector (the old overview is only
+        -- used when the facility map files are missing).
+        State.world = not WorldViewActive()
+        State.overview = false
+        State.calibrating = false
+        if not State.world then State.follow = true end
+        QueueRefresh()
+        return
+    end
     State.overview = not State.overview
     State.calibrating = false
     QueueRefresh()
@@ -1578,6 +1853,13 @@ local function ToggleCalibration()
 end
 
 local function MoveCursor(du, dv)
+    if State.visible and not State.calibrating and WorldViewActive() then
+        -- Facility map: pan by a tenth of the view per plain step (8 px).
+        local f = (State.worldSpan or 12000) * 0.1 / 8
+        State.panU, State.panV = State.panU + du * f, State.panV + dv * f
+        QueueRefresh()
+        return
+    end
     if not (State.visible and State.calibrating) then return end
     State.cursorU = math.max(0, math.min(Config.TextureSize.X, State.cursorU + du))
     State.cursorV = math.max(0, math.min(Config.TextureSize.Y, State.cursorV + dv))
@@ -1697,7 +1979,7 @@ for _, st in ipairs(Steps) do
 end
 
 
-if Plates.on then StartLoop() end
+if Plates.on or (WorldOn() and (Config.WorldMapReveal or "visited") == "visited") then StartLoop() end
 
 local calibrated = 0
 for _, row in ipairs(MapOrder) do if Transforms[row] then calibrated = calibrated + 1 end end

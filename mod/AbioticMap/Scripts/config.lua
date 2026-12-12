@@ -7,7 +7,7 @@ Config.Keys = {
     NextMap     = "PAGE_DOWN",-- while open: browse to the next found map
     PrevMap     = "PAGE_UP",  -- while open: browse to the previous found map
     FollowMe    = "HOME",     -- while open: jump back to the sector you are in
-    Overview    = "O",        -- while open: all calibrated sectors at their world positions
+    Overview    = "O",        -- while open: switch facility map <-> paper map of the sector
     Nameplates  = "F7",       -- show / hide other players' names above their heads
     Calibrate   = "F8",       -- while open: toggle calibration mode
     Record      = "RETURN",   -- calibration: record "I am standing here" point
@@ -19,6 +19,17 @@ Config.Keys = {
 -- picked up. The game records picked-up maps in
 -- Abiotic_CharacterProgressionComponent_C.CurrentMaps (the Journal's map tab).
 Config.RequireMapItem = true
+
+-- Facility map: one seamless, north-up map of the whole facility drawn from
+-- the level geometry (worldmap/*.png). It opens first; O switches to the
+-- game's paper map of your sector. PgUp/PgDn zoom, arrows pan, Home recentres.
+Config.WorldMap = true
+Config.DefaultView = "world"       -- "world" or "sector" (paper map)
+-- Which areas it shows: "visited" = sectors whose map you found plus levels
+-- you have walked through (saved in visited.lua); "found" = found maps only;
+-- "all" = everything.
+Config.WorldMapReveal = "visited"
+Config.WorldMapSpan = 12000         -- initial zoom: world units (cm) across the map
 
 -- Overlay layout. The map keeps the textures' 2:1 aspect and is fitted to the
 -- viewport (in Slate units, so it follows the game's DPI scaling) inside a

@@ -2,3 +2,4 @@ tools/out/
 calibration/*.tmp
 *.pyc
 __pycache__/
+mod/AbioticMap/visited.lua

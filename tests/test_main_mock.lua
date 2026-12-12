@@ -16,6 +16,21 @@ do
 }]])
     f:close()
 end
+-- A small facility map: Office 1 and 2 stacked (found / not found), the Lab
+-- elsewhere and far below (no paper map).
+do
+    local f = assert(io.open(scripts .. "/worldmap.lua", "w"))
+    f:write([[return {
+  uu = 10,
+  layers = {
+    { level = "Facility_Office1", row = "Map_Office1", file = "Facility_Office1.png", u0 = -1000, v0 = -1000, w = 200, h = 200, zmin = 0, zmax = 400 },
+    { level = "Facility_Office2", row = "Map_Office2", file = "Facility_Office2.png", u0 = -1000, v0 = -1000, w = 200, h = 200, zmin = 600, zmax = 1000 },
+    { level = "Facility_Lab", row = nil, file = "Facility_Lab.png", u0 = 3000, v0 = -1000, w = 200, h = 200, zmin = -2000, zmax = -1500 },
+  },
+  labels = { { row = "Map_Office1", u = 0, v = 0 }, { row = "Map_Office2", u = 0, v = 0 } },
+}]])
+    f:close()
+end
 package.path = scripts .. "/?.lua;" .. package.path
 
 ------------------------------------------------------------------------------
@@ -155,6 +170,12 @@ local known = {
         GetViewportScale = function() return World.viewport.scale end,
     }),
     ["/Script/Engine.Default__KismetSystemLibrary"] = MockObj("Default__KismetSystemLibrary"),
+    ["/Script/Engine.Default__KismetRenderingLibrary"] = MockObj("Default__KismetRenderingLibrary", {
+        ImportFileAsTexture2D = function(_, owner, path)
+            assert(owner, "import needs a world context")
+            return MockObj("Texture2D " .. path .. "#")
+        end,
+    }),
     ["/Script/UMG.CanvasPanel"] = MockObj("Class /Script/UMG.CanvasPanel", { __cls = "CanvasPanel" }),
     ["/Script/UMG.Image"] = MockObj("Class /Script/UMG.Image", { __cls = "Image" }),
     ["/Script/UMG.TextBlock"] = MockObj("Class /Script/UMG.TextBlock", { __cls = "TextBlock" }),
@@ -270,6 +291,8 @@ local function boxesOverlap(a, b)
 end
 
 dofile(scripts .. "/main.lua")
+-- The paper-map flow first; the facility map is tested at the end.
+package.loaded["config"].WorldMap = false
 assert(binds["KEY_M"], "toggle bound")
 assert(binds["KEY_F9+MOD_CONTROL"], "debug bound")
 
@@ -680,6 +703,83 @@ do
     assert(not plateVisible(), "toggled off")
     press("KEY_F7"); frames(3)
     assert(plateVisible(), "toggled on")
+end
+
+-- Facility map (the seamless map drawn from level geometry)
+do
+    local Config = package.loaded["config"]
+    World.viewport = { X = 1920, Y = 1080, scale = 1 }
+    World.level, World.loc, World.yaw = "Facility_Office1", { X = 0, Y = 0, Z = 100 }, 0
+    if visible(marker) then press("KEY_M"); frame() end
+    frames(15)
+    Config.WorldMap = true
+    local before = #created
+    press("KEY_M"); frames(2)
+    local ci
+    for i = before + 1, #created do
+        if lastCall(created[i].__name, "SetClipping") then ci = i; break end
+    end
+    assert(ci, "facility map clip canvas built")
+    local clip = created[ci]
+    local imgs = { created[ci + 1], created[ci + 2], created[ci + 3] }
+    local labels = { created[ci + 4], created[ci + 5] }
+    local ctitle
+    -- the overlay may have been rebuilt by the earlier tests: use the newest set
+    for i = #created, 1, -1 do
+        if lastText(created[i]) == "Facility map" then ctitle = created[i]; break end
+    end
+    assert(ctitle and lastText(ctitle) == "Facility map", "title: " .. tostring(lastText(ctitle)))
+    assert(visible(clip), "clip shown")
+    assert(lastCall(clip.__name, "SetClipping").args[1] == 1, "clip to bounds")
+    local brush = lastCall(imgs[1].__name, "SetBrushFromTexture")
+    assert(visible(imgs[1]) and brush and brush.args[1].__name:find("worldmap\\Facility_Office1.png", 1, true),
+        "office1 layer textured: " .. tostring(brush and brush.args[1].__name))
+    assert(not visible(imgs[2]), "office2 stacked over the current level: hidden")
+    assert(not visible(imgs[3]), "lab not visited: hidden")
+    assert(visible(labels[1]) and lastText(labels[1]):find("Office"), "office1 label")
+    assert(not visible(labels[2]), "office2 map not found: no label")
+    local mapW = slotCall(clip, "SetSize").X
+    local function size1() return slotCall(imgs[1], "SetSize").X end
+    -- span clamps to the layers' extent: max(6000, 2 * 2000) * 1.05
+    assert(math.abs(size1() - 2000 * mapW / 6300) < 1e-6, "layer size " .. size1())
+    local function pos1() return slotCall(imgs[1], "SetPosition") end
+    assert(math.abs(pos1().X) < 1e-6 and math.abs(pos1().Y) < 1e-6, "office1 centred on the player")
+
+    -- Zoom in (PgUp), pan (arrows), recentre (Home)
+    local s0 = size1()
+    press("KEY_PAGE_UP"); frame()
+    assert(math.abs(size1() - s0 * 1.5) < 1e-6, "zoomed in")
+    press("KEY_PAGE_DOWN"); frame()
+    assert(math.abs(size1() - s0) < 1e-6, "zoomed out")
+    press("KEY_RIGHT_ARROW"); frame()
+    assert(pos1().X < -1, "panned right: layer moves left")
+    press("KEY_HOME"); frame()
+    assert(math.abs(pos1().X) < 1e-6, "recentred")
+
+    -- Walking into the Lab reveals it and remembers the visit
+    World.level, World.loc = "Facility_Lab", { X = -1000, Y = -4000, Z = -1800 }
+    frames(15)
+    assert(visible(imgs[3]), "lab revealed after visiting")
+    assert(visible(imgs[1]), "office1 still shown (faint)")
+    local c = lastCall(imgs[1].__name, "SetColorAndOpacity")
+    assert(c and math.abs(c.args[1].A - 0.4) < 1e-6, "other level faint")
+    local f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
+    local txt = f:read("a"); f:close()
+    assert(txt:find("Facility_Lab", 1, true), "visit saved")
+    local st
+    for i = #created, 1, -1 do
+        local t = lastText(created[i])
+        if t and t:find("areas mapped") then st = t; break end
+    end
+    assert(st and st:find("3 of 3 areas mapped"), "status: " .. tostring(st))
+
+    -- O switches to the paper sector map and back
+    press("KEY_O"); frame()
+    assert(not visible(clip), "sector map hides the facility map")
+    assert(lastText(ctitle) ~= "Facility map", "sector title")
+    press("KEY_O"); frame()
+    assert(visible(clip) and lastText(ctitle) == "Facility map", "back to the facility map")
+    press("KEY_M"); frame()
 end
 
 -- No refresh errors were logged

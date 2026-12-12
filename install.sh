@@ -78,6 +78,13 @@ install_mod_files() {
     for f in "$REPO_DIR/mod/$MOD_NAME/Scripts/"*.lua; do
         run cp "$f" "$MOD_DST/Scripts/$(basename "$f")"
     done
+    # Facility map layers (visited.lua, the player's explored levels, is kept).
+    if [[ -d "$REPO_DIR/mod/$MOD_NAME/worldmap" ]]; then
+        run mkdir -p "$MOD_DST/worldmap"
+        for f in "$REPO_DIR/mod/$MOD_NAME/worldmap/"*.png; do
+            run cp "$f" "$MOD_DST/worldmap/$(basename "$f")"
+        done
+    fi
 }
 
 patch_settings() {

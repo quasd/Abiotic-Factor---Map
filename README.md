@@ -2,7 +2,8 @@
 
 An in-game 2D map overlay for Abiotic Factor, built as a UE4SS Lua mod:
 
-- **M** shows or hides the map of the sector you are in. A red pin marks your position, and its tip points the way you're facing.
+- **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
+- **O** switches to the game's own paper map of the sector you are in.
 - **Fog of war:** a sector's map appears only after you have picked up that sector's paper map. The mod reads the game's own replicated collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
 - The mod draws the game's own map textures and icons. It ships no third-party images.
 
@@ -55,9 +56,12 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | Key | When | Action |
 |---|---|---|
 | `M` | any time | show / hide the map |
-| `Page Down` / `Page Up` | map open | browse the maps you have found |
-| `Home` | map open | go back to the map of the sector you are in |
-| `O` | map open | overview of all calibrated sectors at their real positions / back to one sector |
+| `Page Up` / `Page Down` | facility map | zoom in / out |
+| arrows (Shift = small, Ctrl = large steps) | facility map | pan |
+| `Home` | facility map | centre on yourself again |
+| `O` | map open | facility map ↔ paper map of your sector |
+| `Page Down` / `Page Up` | paper map | browse the maps you have found |
+| `Home` | paper map | go back to the map of the sector you are in |
 | `F8` | map open | calibration mode on / off |
 | `F7` | any time | other players' nameplates on / off |
 | arrows (Shift = 1 px, Ctrl = 40 px, plain = 8 px) | calibration | move the yellow cursor |
@@ -65,9 +69,21 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | `Del` | calibration | delete this map's points |
 | `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
 
-## Overview
+## Facility map
 
-Press `O` while the map is open to see every calibrated sector at its real place in the world, fitted to the screen. Found sectors show their map. Sectors you have not found are dark boxes with their name. Sectors that are not calibrated yet are left out, and the footer counts them. Your arrow and other players (under the pager rule) are drawn across all sectors. The office floors overlap because they sit above each other; the sector you are in is drawn on top.
+The facility map is one seamless plan of the facility, built offline from the level geometry by `tools/render_world_map.py`. Floors are filled with a colour per sector, and walls are drawn light. It ships as one transparent PNG per streamed level (`worldmap/*.png`, about 1.6 MB) plus their placement in `Scripts/worldmap.lua`. The mod loads the PNGs at runtime.
+
+- **What it shows** (`Config.WorldMapReveal`):
+  - `"visited"` (default): sectors whose paper map you found, plus every level you have walked through. Visits are saved in `Mods/AbioticMap/visited.lua`; delete that file to reset.
+  - `"found"`: found maps only.
+  - `"all"`: everything.
+- **Stacked floors:** the level you are in is drawn on top. Levels at your height are nearly opaque. Others are faint. Levels directly above or below yours (such as the office floors) are hidden.
+- **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
+- `Config.WorldMap = false` turns the facility map off. `Config.DefaultView = "sector"` opens the paper map first.
+
+## Overview (fallback)
+
+Only used when the facility map files are missing. Press `O` while the map is open to see every calibrated sector at its real place in the world, fitted to the screen. Found sectors show their map. Sectors you have not found are dark boxes with their name. Sectors that are not calibrated yet are left out, and the footer counts them. Your arrow and other players (under the pager rule) are drawn across all sectors. The office floors overlap because they sit above each other; the sector you are in is drawn on top.
 
 ## Other players
 
@@ -113,6 +129,8 @@ Research notes, class names and asset paths are in [docs/NOTES.md](docs/NOTES.md
 tests/run.sh          # Lua unit tests + mocked-UE4SS tests + syntax checks (needs lua5.4)
 tools/extract_maps.sh /path/to/retoc   # optional: extract DT + map textures to tools/out/ (gitignored)
 ```
+
+Rebuilding the facility map needs the level mesh dumps (mesh, location and axes per level) in the scratch format `render_world_map.py` reads. Run `python3 tools/render_world_map.py --help` for the inputs; `--uu 20` is the shipped resolution (20 cm per pixel).
 
 ## What still needs testing in game
 

@@ -1,0 +1,81 @@
+-- Facility map: pure helpers for the seamless map drawn from level geometry
+-- (layers from tools/render_world_map.py, placement in worldmap.lua).
+--
+-- Map frame: u = -Y, v = X in world units, so the map's up is world -X, as
+-- on the game's own paper maps. Screen offsets are relative to the view centre:
+-- sx = (u - cu) * k, sy = (v - cv) * k, with k Slate units per world unit.
+local W = {}
+
+function W.ToMap(x, y) return -y, x end
+
+-- Screen heading of a world yaw (degrees, 0 = right, clockwise).
+function W.Heading(yaw) return yaw + 90 end
+
+-- Layer box on screen: centre offset and size.
+function W.LayerRect(layer, uu, cu, cv, k)
+    local w, h = layer.w * uu, layer.h * uu
+    return (layer.u0 + w / 2 - cu) * k, (layer.v0 + h / 2 - cv) * k, w * k, h * k
+end
+
+-- World box of a layer: u0, v0, u1, v1.
+function W.Box(layer, uu)
+    return layer.u0, layer.v0, layer.u0 + layer.w * uu, layer.v0 + layer.h * uu
+end
+
+-- Overlap area of two boxes divided by the smaller box's area.
+function W.OverlapFraction(a, b)
+    local ow = math.min(a[3], b[3]) - math.max(a[1], b[1])
+    local oh = math.min(a[4], b[4]) - math.max(a[2], b[2])
+    if ow <= 0 or oh <= 0 then return 0 end
+    local aa = (a[3] - a[1]) * (a[4] - a[2])
+    local ab = (b[3] - b[1]) * (b[4] - b[2])
+    return ow * oh / math.max(math.min(aa, ab), 1e-9)
+end
+
+-- Opacity and draw order of every layer for a player at height pz standing
+-- in level `current` (nil if unknown).
+--   * the current level: fully opaque, drawn on top;
+--   * levels whose floors span the player's height (+-margin): nearly opaque;
+--   * other levels: faint, or hidden where they lie under or over the current
+--     level (stacked floors such as the three office levels).
+-- Returns { [i] = { alpha = a, z = order } } (higher z drawn later).
+function W.Arrange(layers, uu, pz, current, opts)
+    opts = opts or {}
+    local margin = opts.margin or 400
+    local faint = opts.faint or 0.4
+    local cur
+    for i, l in ipairs(layers) do if l.level == current then cur = i end end
+    local curBox = cur and { W.Box(layers[cur], uu) }
+    local res, order = {}, {}
+    for i, l in ipairs(layers) do
+        local a
+        if i == cur then
+            a = 1
+        elseif pz and pz >= l.zmin - margin and pz <= l.zmax + margin then
+            a = 0.9
+        elseif curBox and W.OverlapFraction(curBox, { W.Box(l, uu) }) > 0.15 then
+            a = 0
+        else
+            a = faint
+        end
+        res[i] = { alpha = a }
+        local mid = (l.zmin + l.zmax) / 2
+        order[#order + 1] = { i = i, key = (i == cur and 1e9 or 0) + a * 1e6 - math.abs(mid - (pz or mid)) }
+    end
+    table.sort(order, function(p, q) return p.key < q.key end)
+    for rank, o in ipairs(order) do res[o.i].z = rank end
+    return res
+end
+
+-- Smallest and largest view span (world units across the map width).
+function W.SpanLimits(layers, uu)
+    local u0, v0, u1, v1 = math.huge, math.huge, -math.huge, -math.huge
+    for _, l in ipairs(layers) do
+        local a, b, c, d = W.Box(l, uu)
+        u0, v0, u1, v1 = math.min(u0, a), math.min(v0, b), math.max(u1, c), math.max(v1, d)
+    end
+    if u0 == math.huge then return 2500, 20000 end
+    return 2500, math.max(u1 - u0, (v1 - v0) * 2) * 1.05
+end
+
+return W

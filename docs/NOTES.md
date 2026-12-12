@@ -66,7 +66,21 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - Overlaps: names are placed nearest first, each stacking one line higher if the spot above its head is taken.
 - Not tested in game: the out-param form of `ProjectWorldLocationToScreen`, and whether held items or the other player's attachments make the wall test report false walls. `F7` hides nameplates if they misbehave.
 
-## Overview
+## Facility map
+
+- **Source:** each `Facility_*` streaming level's static mesh placements (mesh path, location, 3×3 axes) and mesh bounds, with level transforms applied.
+  - Floors are flat slabs: thinnest axis < 0.25 × the middle axis, middle axis ≥ 50 cm, thin axis pointing up (> 0.9).
+  - Walls are upright and thin: up component < 0.2, thickness < 60 cm, height ≥ 200 cm, longest side ≥ 100 cm.
+  - `tools/render_world_map.py` rasterises them per level: floor fill tinted per sector, a rim, light walls, and a dark soft halo for contrast. It then closes gaps, fills holes and opens again to remove specks.
+- **Frame:** u = −Y, v = X (world cm). This is a pure rotation, so the map's up is world −X, as on the paper maps. Screen heading = yaw + 90. Layer i covers u0 … u0 + w·uu, v0 … v0 + h·uu.
+- **Runtime:**
+  - The PNGs load with `Default__KismetRenderingLibrary:ImportFileAsTexture2D(pc, path)`. The path uses backslashes; the function name is present in the shipped exe.
+  - The layers sit in a canvas clipped with `SetClipping(1)` (ClipToBounds). Off-screen and unrevealed layers are not textured.
+  - Opacity and order come from `worldview.lua` (`Arrange`).
+- **Visits:** while the map is closed, the detected level is checked about every 2 s and new levels are written to `visited.lua`.
+- **Limits:** multi-storey levels are flattened into one image. Splitting levels into height bands would fix that if it looks confusing.
+
+## Overview (fallback when the facility map is missing)
 
 - Each calibrated sector's texture rectangle is mapped back to the world with `Calib.TexToWorld`, the inverse of the similarity. World points are rotated into the orientation of the first calibrated map in `Config.Maps` order, so that map's image is drawn unrotated. The bounding box of all sectors is then fitted, with proportions kept, into the same screen area as the single map. Every other sector image is rotated by `ref.angle - t.angle` and scaled by its own world size.
 - Player headings use `yaw + ref.angle`. Positions outside the area are clamped and dimmed (local player) or hidden (other players).
@@ -116,7 +130,8 @@ IoU is limited by parts drawn on a map that live in another level, and by level 
 3. The element type of `CurrentMaps`.
 4. `CharacterMovement.CurrentFloor.HitResult.Component` is readable from Lua. If not, the fallback line trace is used.
 5. Whether `M` clashes with a game binding.
-6. Whether the sector names match the real streaming levels at every location, for example stairwells or elevators owned by the persistent level.
+6. Facility map: `ImportFileAsTexture2D` accepts the Proton path (Z:\… style via backslashes), `SetClipping` clips child images, and the imported textures are not garbage collected while referenced only from Lua. Look for `facility map: loaded` / `could not load` in the log.
+7. Whether the sector names match the real streaming levels at every location, for example stairwells or elevators owned by the persistent level.
 
 ## In-game test checklist
 
@@ -124,7 +139,8 @@ Do these after `./install.sh` and setting the launch option:
 
 1. Start the game. `…/Win64/ue4ss/UE4SS.log` exists and contains `[AbioticMap] loaded: …`.
 2. Load a world and press `Ctrl+F9`. The log shows the pawn, location, floor/level, detected row, progression component and the `CurrentMaps` contents. **Send this log section back.**
-3. Press `M`. The log shows `overlay created`, and the overlay shows "You have not found the map of this sector yet" (fog) or the sector map, with the title and status text.
+3. Press `M`. The log shows `overlay created` and `facility map: loaded …`. The facility map appears centred on you with the area you stand in drawn. `Page Up`/`Page Down` zoom, the arrows pan, and `Home` recentres. Walk into a new area and it appears.
+   - Press `O`: the paper map shows "You have not found the map of this sector yet" (fog) or the sector map, with the title and status text.
 4. Pick up a paper map. The overlay reveals that sector within about half a second.
 5. Check that the arrow sits where you stand on each found map (automatic calibration). Record one F8 point where it is off, and calibrate The Residences (README → Calibration).
 6. `Page Up`/`Page Down` cycles only through maps you have found. `Home` returns to the current sector.
