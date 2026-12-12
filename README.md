@@ -1,16 +1,25 @@
 # Abiotic Factor map mod (AbioticMap)
 
-An in-game 2D map overlay for Abiotic Factor, built as a UE4SS Lua mod:
+An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod. **Players: see [INSTALL.md](INSTALL.md)** (Windows and Linux).
 
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
+- **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
+- **Also drawn:** tram lines and stations, weather stop buttons, and vehicle and cart recall stations.
 - **O** switches to the game's own paper map of the sector you are in.
-- **Fog of war:** a sector's map appears only after you have picked up that sector's paper map. The mod reads the game's own replicated collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
-- The mod draws the game's own map textures and icons. It ships no third-party images.
+- **Other players** are shown on the map and as nameplates.
+- **Images:** the facility map layers are rendered from the game's level geometry. Everything else uses the game's own map textures and icons. The mod ships no third-party images.
 
-Status: built and unit-tested offline (mocked UE4SS API). **Not yet verified in game.**
-Nine of the ten maps ship with a world→map calibration that was fitted automatically from the game's level data, so the arrow works without any setup. The Residences need a short calibration in game; any other map can be fine-tuned the same way (see below).
+Status: played in game on Linux (Proton). These newer features are unit-tested but not yet tried in game:
 
-## Install
+- mouse-wheel zoom;
+- connecting areas;
+- button markers.
+
+Windows has not been tested. Nine of the ten paper maps ship with a world→map calibration fitted from the game's level data. The Residences need a short calibration in game (see below).
+
+## Install (Linux script)
+
+Players: [INSTALL.md](INSTALL.md) covers Windows, Linux and release zips. This section describes the script in detail.
 
 Requirements: Steam, Abiotic Factor on Proton, `curl`, `unzip` and `sha256sum`.
 
@@ -24,8 +33,7 @@ The installer:
 1. Downloads `UE4SS_v3.0.1-553-gc68f4f7.zip` from the UE4SS GitHub "experimental" release into
    `~/.cache/abiotic-factor-map/`. It checks the sha256 (`2475bd35…974b495f`).
    To use a local copy instead, pass `--ue4ss-zip FILE`.
-2. Copies `dwmapi.dll` and `ue4ss/` into
-   `~/.local/share/Steam/steamapps/common/AbioticFactor/AbioticFactor/Binaries/Win64/`.
+2. Copies `dwmapi.dll` and `ue4ss/` into the game's `Binaries/Win64/` folder. It finds that folder in native Steam (`~/.local/share/Steam`, `~/.steam/steam`) and Flatpak Steam, including extra library folders from `libraryfolders.vdf`.
    To use another folder, pass `--game-dir DIR`.
 3. Sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. UE4SS's LoadMap hook crashes Abiotic Factor at the main menu; see [docs/NOTES.md](docs/NOTES.md#crash-at-the-main-menu-ue4ss-loadmap-hook-fixed).
 4. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
@@ -34,13 +42,23 @@ The installer:
 
 The installer refuses to run while the game is running. It also stops if a `dwmapi.dll` or `ue4ss/` exists that it didn't install. With `--force` it installs anyway: it first backs up every file it would overwrite as `*.abiotic-map-backup`, and uninstall restores those files.
 
-**Steam launch option (manual step).** The script never changes Steam settings. Open Steam → Abiotic Factor → Properties → Launch Options and add `WINEDLLOVERRIDES="dwmapi=n,b"` at the front:
+**Steam launch option (manual step).** The script never changes Steam settings. Open Steam → Abiotic Factor → Properties → Launch Options and set:
 
 ```
-WINEDLLOVERRIDES="dwmapi=n,b" LD_PRELOAD="" DRI_PRIME=1 DXVK_ASYNC=1 mangohud %command%
+WINEDLLOVERRIDES="dwmapi=n,b" %command%
 ```
+
+If you already have launch options, put `WINEDLLOVERRIDES="dwmapi=n,b"` at the front.
 
 **Updating only the mod** after a `git pull`: `./install.sh --mod-only`
+
+## Release zips
+
+`tools/make_release.sh` builds two zips for players in `dist/`. It publishes nothing; where to share them is up to you. See [INSTALL.md](INSTALL.md) for what each zip holds.
+
+- `AbioticMap-<date>-<commit>.zip` holds the mod, `install.sh` and `INSTALL.md`.
+- `AbioticMap-<date>-<commit>-full.zip` adds `Win64/`: UE4SS v3.0.1-553-gc68f4f7, set up by running `install.sh` against an empty folder, with the mod inside. UE4SS is MIT licensed; its `LICENSE` is included.
+- Only files tracked by git go in. The script refuses to run with uncommitted changes unless you pass `--allow-dirty`.
 
 ## Uninstall
 
@@ -65,11 +83,12 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | `F8` | map open | calibration mode on / off |
 | `F7` | any time | other players' nameplates on / off |
 
-The mouse wheel normally switches your hotbar slot. While the map is open, the mod puts your slot back after each scroll. The item may flicker for a moment. With the map closed, the wheel works as usual. `Config.MouseWheelZoom = false` leaves the wheel to the game.
 | arrows (Shift = 1 px, Ctrl = 40 px, plain = 8 px) | calibration | move the yellow cursor |
 | `Enter` | calibration | record "I am standing at the cursor" |
 | `Del` | calibration | delete this map's points |
 | `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
+
+The mouse wheel normally switches your hotbar slot. While the map is open, the mod puts your slot back after each scroll. The item may flicker for a moment. With the map closed, the wheel works as usual. `Config.MouseWheelZoom = false` leaves the wheel to the game.
 
 ## Facility map
 

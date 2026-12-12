@@ -6,7 +6,7 @@
 #   ./install.sh --mod-only         update only Mods/AbioticMap (UE4SS already installed)
 #   ./install.sh --uninstall        remove everything this script installed
 #
-# Options: --game-dir DIR   (default: Steam library path below)
+# Options: --game-dir DIR   (default: found in your Steam libraries, native or Flatpak)
 #          --ue4ss-zip FILE (use a local copy instead of downloading)
 #          --force          install even if dwmapi.dll / ue4ss/ already exist (not owned by us)
 #
@@ -22,7 +22,8 @@ MANIFEST_NAME="abiotic-map-install-manifest.txt"
 BACKUP_SUFFIX=".abiotic-map-backup"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GAME_DIR="${HOME}/.local/share/Steam/steamapps/common/AbioticFactor/AbioticFactor/Binaries/Win64"
+GAME_DIR=""
+GAME_SUBDIR="steamapps/common/AbioticFactor/AbioticFactor/Binaries/Win64"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/abiotic-factor-map"
 MODE="install"; DRY=0; FORCE=0; LOCAL_ZIP=""
 
@@ -47,11 +48,25 @@ run() {  # print the command; execute unless --dry-run
 }
 die() { say "ERROR: $*" >&2; exit 1; }
 
+
+# Find the game in the Steam libraries (native and Flatpak Steam, extra library folders).
+find_game_dir() {
+    local root lib
+    for root in "$HOME/.local/share/Steam" "$HOME/.steam/steam" \
+                "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"; do
+        [[ -d "$root" ]] || continue
+        for lib in "$root" $(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"/\1/p' \
+                             "$root/steamapps/libraryfolders.vdf" 2>/dev/null); do
+            [[ -f "$lib/$GAME_SUBDIR/AbioticFactor-Win64-Shipping.exe" ]] && { printf '%s' "$lib/$GAME_SUBDIR"; return 0; }
+        done
+    done
+    printf '%s' "$HOME/.local/share/Steam/$GAME_SUBDIR"
+}
+[[ -n "$GAME_DIR" ]] || GAME_DIR="$(find_game_dir)"
+[[ -f "$GAME_DIR/AbioticFactor-Win64-Shipping.exe" ]] || die "game not found in $GAME_DIR (use --game-dir DIR, the folder holding AbioticFactor-Win64-Shipping.exe)"
 UE4SS_DIR="$GAME_DIR/ue4ss"
 MOD_DST="$UE4SS_DIR/Mods/$MOD_NAME"
 MANIFEST="$UE4SS_DIR/$MANIFEST_NAME"
-
-[[ -f "$GAME_DIR/AbioticFactor-Win64-Shipping.exe" ]] || die "game not found in $GAME_DIR (use --game-dir)"
 # Under Proton the game's argv[0] is its Windows path, e.g. S:\...\Win64\AbioticFactor-Win64-Shipping.exe.
 # Only argv[0] is checked, so shells, python or pgrep whose arguments merely mention the
 # exe (or the game folder) are not mistaken for the game.
@@ -222,10 +237,11 @@ do_uninstall() {
 print_launch_help() {
     cat <<'EOF'
 
-Next step (manual, in Steam): Abiotic Factor > Properties > Launch Options. Prepend
-WINEDLLOVERRIDES="dwmapi=n,b" so Proton loads UE4SS's dwmapi.dll, e.g.:
+Next step (manual, in Steam): Abiotic Factor > Properties > Launch Options.
+Set this so Proton loads UE4SS's dwmapi.dll (keep anything you already had
+before %command%):
 
-  WINEDLLOVERRIDES="dwmapi=n,b" LD_PRELOAD="" DRI_PRIME=1 DXVK_ASYNC=1 mangohud %command%
+  WINEDLLOVERRIDES="dwmapi=n,b" %command%
 
 In game: M toggles the map. Log: <Win64>/ue4ss/UE4SS.log
 EOF

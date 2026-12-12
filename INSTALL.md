@@ -1,0 +1,94 @@
+# Installing AbioticMap
+
+AbioticMap adds an in-game map to Abiotic Factor. Press **M** for a map of the facility, centred on you. It fills in as you explore and as you pick up the game's paper maps. It runs on [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS), a mod loader for Unreal Engine games.
+
+- Works in single player and in multiplayer. Each player installs it for themselves. Other players and the server don't need it.
+- Tested with UE4SS **v3.0.1-553-gc68f4f7**. Other UE4SS versions may not work.
+- A game update can break UE4SS or the mod. If the game crashes or the map stops working after an update, remove the mod (see [Uninstall](#uninstall)).
+
+There are two zips:
+
+| Zip | Contains | Use when |
+|---|---|---|
+| `AbioticMap-…-full.zip` | `Win64/`: UE4SS, already set up for this game, with the mod inside | you don't have UE4SS yet (most people) |
+| `AbioticMap-….zip` | `mod/AbioticMap` and the Linux `install.sh` | you already use UE4SS, or you install on Linux with the script |
+
+## Find the game folder
+
+In Steam, right-click **Abiotic Factor** and choose **Manage → Browse local files**. Then open `AbioticFactor\Binaries\Win64`. It holds `AbioticFactor-Win64-Shipping.exe`. Below, this folder is called **Win64**.
+
+## Windows
+
+1. Quit the game.
+2. Unzip `AbioticMap-…-full.zip`.
+3. Copy everything inside its `Win64` folder (`dwmapi.dll` and the `ue4ss` folder) into the game's **Win64** folder.
+4. Start the game, load a save and press **M**.
+
+No launch options are needed on Windows.
+
+**If you already have UE4SS:** use the small zip. Copy `mod/AbioticMap` into `Win64\ue4ss\Mods\`. Then open `Win64\ue4ss\UE4SS-settings.ini` and set `HookLoadMap = 0`, because otherwise the game crashes at the main menu. The mod's `enabled.txt` turns it on; you don't have to edit `mods.txt`.
+
+## Linux (Steam with Proton)
+
+The game runs through Proton. UE4SS works there too, but Proton must be told to load its `dwmapi.dll`.
+
+**Option A: the install script** (small zip, or a clone of this repo). It needs `curl`, `unzip` and `sha256sum`.
+
+```bash
+./install.sh --dry-run   # shows every file it would copy, changes nothing
+./install.sh             # downloads UE4SS v3.0.1-553-gc68f4f7 (sha256 checked) and installs it with the mod
+```
+
+The script finds the game in native and Flatpak Steam, including extra Steam library folders. If it can't find it, pass `--game-dir /path/to/Win64`. It refuses to run while the game is running.
+
+**Option B: by hand.** Do the Windows steps 2–3 with the full zip.
+
+**Then, either way, set the launch option.** In Steam, open Abiotic Factor → Properties → Launch Options and enter:
+
+```
+WINEDLLOVERRIDES="dwmapi=n,b" %command%
+```
+
+If you already have launch options, put `WINEDLLOVERRIDES="dwmapi=n,b"` at the front and keep `%command%` and anything after it.
+
+Steam Deck: the Linux steps should work in desktop mode, but this has not been tested.
+
+## Using it
+
+| Key | Action |
+|---|---|
+| `M` | show / hide the map |
+| `Page Up` / `Page Down` or mouse wheel | zoom |
+| arrow keys | pan (`Home` centres on you again) |
+| `O` | switch to the game's paper map of your sector, and back |
+| `F7` | other players' nameplates on / off |
+
+- **What the map shows:** areas you have walked through, and every sector whose paper map you have picked up.
+- **Also marked:** tram lines, weather stop buttons (radiation leak, fog), and vehicle and cart recall stations.
+- **Settings:** the file `ue4ss/Mods/AbioticMap/Scripts/config.lua`. Each setting has a comment.
+
+## Updating
+
+Replace the `ue4ss/Mods/AbioticMap` folder with the new one. To keep your progress, keep these two files from the old folder, if they are there:
+
+- `visited.lua`: the areas you explored;
+- `calibration_user.lua`: your own map calibration.
+
+On Linux with the script: `./install.sh --mod-only`, which keeps both files.
+
+## Uninstall
+
+- **Windows:** delete `dwmapi.dll` and the `ue4ss` folder from **Win64**. If you use UE4SS for other mods, delete only `ue4ss\Mods\AbioticMap`.
+- **Linux, installed with the script:** run `./install.sh --uninstall`.
+- **Linux, installed by hand:** delete the same files as on Windows.
+- **On Linux, either way:** remove `WINEDLLOVERRIDES="dwmapi=n,b"` from the launch options.
+
+## Troubleshooting
+
+- **The log** is `Win64/ue4ss/UE4SS.log`. Lines from the mod start with `[AbioticMap]`.
+- **Nothing happens when you press M:**
+  - Check that the log mentions AbioticMap.
+  - On Linux, check the launch option. Without it, UE4SS doesn't load and `UE4SS.log` is not created.
+- **The game crashes at the main menu:** set `HookLoadMap = 0` in `Win64/ue4ss/UE4SS-settings.ini`. The full zip and the script already do this.
+- **The map is blank:** load a save first. The map fills in as you explore or find sector maps. To see everything, set `Config.WorldMapReveal = "all"` in `config.lua`.
+- **Reporting a problem:** press `Ctrl+F9` in game. This writes diagnostics to `UE4SS.log`; send that file.
