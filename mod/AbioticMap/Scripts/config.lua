@@ -148,7 +148,7 @@ Config.UpdateIntervalMs = 33
 Config.HitchLogMs = 50
 
 -- Diagnostic: log the game's sky light changes on area switches (UE4SS.log, "sky ...").
-Config.LogSkyLight = true
+Config.LogSkyLight = false
 
 -- UMG host: UE4SS Lua cannot create a native UUserWidget (the class is
 -- abstract), so we instantiate this tiny game widget blueprint (an empty

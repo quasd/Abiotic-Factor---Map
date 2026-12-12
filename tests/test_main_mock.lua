@@ -400,6 +400,8 @@ local function boxesOverlap(a, b)
 end
 
 dofile(scripts .. "/main.lua")
+assert(package.loaded["config"].LogSkyLight == false, "sky light log off by default")
+package.loaded["config"].LogSkyLight = true   -- tested below
 package.loaded["config"].MapNeedsLocator = false   -- the locator rule has its own section below
 assert(binds["KEY_M"], "toggle bound")
 assert(binds["KEY_F9+MOD_CONTROL"], "debug bound")

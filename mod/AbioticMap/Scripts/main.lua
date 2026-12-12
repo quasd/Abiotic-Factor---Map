@@ -1258,8 +1258,16 @@ local function MapSize()
 end
 
 local GameFont
+-- A failed lookup costs two blocking load attempts: retried at most every 30 s.
 local function Font()
-    if not Valid(GameFont) then GameFont = FindOrLoad(Config.Font) end
+    if Valid(GameFont) then return GameFont end
+    if State.fontTry and os.clock() - State.fontTry < 30 then return nil end
+    State.fontTry = os.clock()
+    State.Timed("font", function() GameFont = FindOrLoad(Config.Font) end)
+    if not GameFont and not State.fontLogged then
+        State.fontLogged = true
+        Log("text: font %s not found, using the default font", tostring(Config.Font))
+    end
     return GameFont
 end
 
@@ -1305,8 +1313,8 @@ local FONT_WAYS = {
 
 local function SetFontSize(tb, size, bold, outline)
     if outline and (outline <= 0 or StyleWay.outline == false) then outline = nil end
-    local font, face = Font(), FName(bold and "Bold" or "Default")
     if StyleWay.font ~= "scale" then
+        local font, face = Font(), FName(bold and "Bold" or "Default")
         for _, way in ipairs(FONT_WAYS) do
             if StyleWay.font == nil or StyleWay.font == way[1] then
                 local ok, err = pcall(way[2], tb, font, face, size, outline)
