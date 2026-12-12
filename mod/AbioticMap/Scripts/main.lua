@@ -3168,6 +3168,15 @@ local function StartLoop()
     local every = math.max(1, math.floor(2000 / math.max(Config.UpdateIntervalMs, 1)))
     LoopAsync(Config.UpdateIntervalMs, function()
         n = n + 1
+        -- Hitch log: a gap between game-thread runs means a stalled frame.
+        if Config.LogHitches ~= false then
+            ExecuteInGameThread(function()
+                local now = os.clock()
+                local gap = State.gtLast and (now - State.gtLast) * 1000
+                State.gtLast = now
+                if gap and gap >= 100 and gap < 5000 then Log("hitch: ~%.0f ms frame", gap - Config.UpdateIntervalMs) end
+            end)
+        end
         if not State.engineSet and (n - 1) % every == 0 then
             ExecuteInGameThread(function() State.Timed("engine settings", State.ApplyEngineSettings) end)
         end
