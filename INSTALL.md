@@ -66,6 +66,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 | Key | Action |
 |---|---|
 | `M` | show / hide the map |
+| `Esc` | close the map (while it is open) |
 | `Page Up` / `Page Down` or mouse wheel | zoom |
 | arrow keys | pan (`Home` centres on you again) |
 | `L` | show / hide the colour legend |

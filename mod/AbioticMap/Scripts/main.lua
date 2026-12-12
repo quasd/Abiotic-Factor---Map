@@ -1366,7 +1366,8 @@ function KeyHelp.Rows()
     }
     if k.Legend then rows[#rows + 1] = { keys = K(k.Legend), text = "colour legend on / off" } end
     if k.Nameplates then rows[#rows + 1] = { keys = K(k.Nameplates), text = "nameplates on / off" } end
-    rows[#rows + 1] = { keys = K(k.Toggle), text = "close the map" }
+    rows[#rows + 1] = { keys = K(k.Toggle) .. (k.Close and k.Close ~= k.Toggle and (" / " .. K(k.Close)) or ""),
+                        text = "close the map" }
     return rows
 end
 
@@ -2548,6 +2549,9 @@ local function Bind(name, mods, fn)
 end
 
 Bind(Config.Keys.Toggle, nil, function() SetVisible(not State.visible) end)
+if Config.Keys.Close and Config.Keys.Close ~= Config.Keys.Toggle then
+    Bind(Config.Keys.Close, nil, function() if State.visible then SetVisible(false) end end)
+end
 Bind(Config.Keys.ZoomIn, nil, function() Zoom(-1) end)
 Bind(Config.Keys.ZoomOut, nil, function() Zoom(1) end)
 Bind(Config.Keys.Centre, nil, Recentre)

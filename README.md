@@ -93,6 +93,7 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua` and `keyp
 | Key | When | Action |
 |---|---|---|
 | `M` | any time | show / hide the map |
+| `Esc` | map open | close the map |
 | `Page Up` / `Page Down`, mouse wheel | facility map | zoom in / out |
 | arrows (Shift = small, Ctrl = large steps) | facility map | pan |
 | `Home` | facility map | centre on yourself again |

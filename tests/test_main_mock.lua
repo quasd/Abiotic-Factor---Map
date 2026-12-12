@@ -839,12 +839,21 @@ do
     local expect = { ["PgUp / PgDn, wheel"] = "zoom in / out", Arrows = "pan (Shift: small, Ctrl: big steps)",
         Home = "centre on you", P = "add a waypoint", Del = "remove the nearest waypoint",
         ["Ctrl+Del"] = "remove all waypoints", L = "colour legend on / off", F7 = "nameplates on / off",
-        M = "close the map" }
+        ["M / Esc"] = "close the map" }
     for keys, what in pairs(expect) do
         local kt, tt = keyRow(keys)
         assert(kt and visible(kt) and visible(tt) and lastText(tt) == what, "key help row: " .. keys)
     end
     assert(visible(khBg), "key help box shown")
+    local mapHost
+    for w, start in pairs(hostStart) do if start == mapBase then mapHost = w end end
+    local function hostVis() local c = lastCall(mapHost.__name, "SetVisibility"); return c and c.args[1] end
+    press("KEY_ESCAPE"); frame()
+    assert(hostVis() == 1, "Esc closes the map")
+    press("KEY_ESCAPE"); frame()
+    assert(hostVis() == 1, "Esc does not open it")
+    press("KEY_M"); frames(2)
+    assert(hostVis() == 3, "M opens it again")
     press("KEY_L"); frame()
     assert(visible(khBg), "L hides only the legend, not the keys")
     press("KEY_L"); frame()
