@@ -175,8 +175,10 @@ def _shrink(m, r):
 
 def render_layer(geo, uu, hue):
     q = np.concatenate([f[0] for f in geo['floor']])
-    lo = np.percentile(q, 0.5, axis=0) - 400
-    hi = np.percentile(q, 99.5, axis=0) + 400
+    # The whole floor plus room for the halo. (A 0.5-99.5 percentile box cut
+    # the outer rooms of most levels off along straight lines.)
+    lo = q.min(axis=0) - 400
+    hi = q.max(axis=0) + 400
     W, H = np.ceil((hi - lo) / uu).astype(int)
     S = SUPERSAMPLE
     fu = uu / S                      # world units per fine pixel
