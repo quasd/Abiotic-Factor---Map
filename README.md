@@ -101,7 +101,7 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads
 | `Page Up` / `Page Down`, mouse wheel | facility map | zoom in / out |
 | arrows (Shift = small, Ctrl = large steps) | facility map | pan |
 | moving the mouse | facility map | pan |
-| `Home` | facility map | centre on yourself again |
+| `Home` | facility map | centre on yourself again (opening the map does this too; `Config.WorldMapRecentreOnOpen = false` keeps your pan) |
 | `L` | facility map | show / hide the colour legend |
 | `P` | facility map | add a waypoint at the view centre (where you are, unless you panned) |
 | `Del` | facility map | remove the waypoint (or dropped-bag marker) nearest the view centre |

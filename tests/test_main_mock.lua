@@ -1226,6 +1226,18 @@ do
         assert(p1.X < p0.X - 1 and p1.Y > p0.Y + 1, "mouse right and up: the view moves right and up")
         press("KEY_HOME"); frame()
         assert(math.abs(pos1().X - p0.X) < 1e-6, "Home recentres after mouse panning")
+        turn(pawn, axis(4)); frame()
+        assert(math.abs(pos1().X - p0.X) > 1, "panned again")
+        press("KEY_M"); flush(); press("KEY_M"); frames(2)
+        assert(math.abs(pos1().X - p0.X) < 1e-6, "reopening the map centres it on you")
+        local Cr = package.loaded["config"]
+        Cr.WorldMapRecentreOnOpen = false
+        turn(pawn, axis(4)); frame()
+        local pk = pos1().X
+        press("KEY_M"); flush(); press("KEY_M"); frames(2)
+        assert(math.abs(pos1().X - pk) < 1e-6, "WorldMapRecentreOnOpen = false keeps the pan")
+        Cr.WorldMapRecentreOnOpen = nil
+        press("KEY_HOME"); frame()
         press("KEY_M"); flush()
         assert(ignoring() == false, "look input given back when the map closes")
         turn(pawn, axis(50)); frame()

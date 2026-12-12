@@ -30,6 +30,7 @@ Config.WorldMap = true
 Config.WorldMapReveal = "visited"
 Config.WorldMapSpan = 12000         -- initial zoom: world units (cm) across the map
 Config.MouseWheelZoom = true        -- wheel zooms the open map; your hotbar slot is put back
+Config.WorldMapRecentreOnOpen = true -- opening the map centres it on you (false: keep where you panned to)
 Config.MousePan = true              -- moving the mouse pans the open map (the camera stays still while it is open)
 Config.MousePanSpeed = 1.0          -- how far the map moves per mouse movement
 Config.MousePanInvertY = false      -- true: mouse up moves the map view down

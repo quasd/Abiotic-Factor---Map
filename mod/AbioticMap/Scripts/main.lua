@@ -2809,6 +2809,7 @@ local function SetVisible(on)
     State.visible = on
     Wheel.ticks, Wheel.keep, Wheel.last = 0, nil, nil
     if on then
+        if Config.WorldMapRecentreOnOpen ~= false then State.panU, State.panV = 0, 0 end   -- open centred on you
         ExecuteInGameThread(HideAll3D)    -- the map covers the 3D view
         State.tick = 0
         StartLoop()
