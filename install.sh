@@ -52,8 +52,20 @@ MOD_DST="$UE4SS_DIR/Mods/$MOD_NAME"
 MANIFEST="$UE4SS_DIR/$MANIFEST_NAME"
 
 [[ -f "$GAME_DIR/AbioticFactor-Win64-Shipping.exe" ]] || die "game not found in $GAME_DIR (use --game-dir)"
-# Under Proton the cmdline is the Windows path (backslashes), e.g. S:\...\Win64\AbioticFactor-Win64-Shipping.exe
-if [[ -z "${ABIOTIC_MAP_SKIP_RUNNING_CHECK:-}" ]] && pgrep -f '\\AbioticFactor-Win64-Shipping\.exe' >/dev/null 2>&1; then
+# Under Proton the game's argv[0] is its Windows path, e.g. S:\...\Win64\AbioticFactor-Win64-Shipping.exe.
+# Only argv[0] is checked, so shells, python or pgrep whose arguments merely mention the
+# exe (or the game folder) are not mistaken for the game.
+game_running() {
+    local f a0
+    for f in /proc/[0-9]*/cmdline; do
+        a0=""
+        IFS= read -r -d '' a0 < "$f" 2>/dev/null || [[ -n "$a0" ]] || continue
+        a0="${a0##*[\\/]}"
+        [[ "${a0,,}" == "abioticfactor-win64-shipping.exe" ]] && return 0
+    done
+    return 1
+}
+if [[ -z "${ABIOTIC_MAP_SKIP_RUNNING_CHECK:-}" ]] && game_running; then
     [[ $DRY -eq 1 ]] && say "WARNING: the game is running; a real run would stop here." \
         || die "Abiotic Factor is running; quit it first."
 fi

@@ -23,6 +23,8 @@ Config.RequireMapItem = true
 -- safe margin. SafeMargin is a fraction of the shorter screen side; MapScale
 -- (0.3 - 1.0) shrinks the map below the largest size that fits.
 Config.SafeMargin = 0.04
+-- Fraction of the screen height kept free at the bottom for the game's hotbar.
+Config.HotbarReserve = 0.13
 Config.MapScale = 1.0
 Config.Font = "/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font.texgyreadventor_Font"
 Config.BackgroundOpacity = 0.55

@@ -326,6 +326,7 @@ local cases = {
     { 3440, 1440, 1440 / 1080 },     -- ultrawide 21:9
     { 5120, 1440, 1440 / 1080 },     -- super ultrawide 32:9
     { 2160, 1300, 1300 / 1080 },     -- owner's window
+    { 3840, 2160, 2160 / 1080 },     -- 4K TV
     { 1080, 1920, 1080 / 1080 },     -- portrait (worst case for width)
 }
 for _, c in ipairs(cases) do
@@ -344,9 +345,11 @@ for _, c in ipairs(cases) do
     assert(math.abs(msz2.X - 2 * msz2.Y) < 1e-6, tag .. ": map not 2:1")
     assert(math.abs(ml + mr) < 1e-6, tag .. ": map not centred horizontally")
     local margin = math.min(vw, vh) * 0.04 - 1e-6
-    assert(pl >= -vw / 2 + margin and pt >= -vh / 2 + margin and pr <= vw / 2 - margin and pb <= vh / 2 - margin,
+    local hotbar = vh * 0.13 - 1e-6
+    assert(pl >= -vw / 2 + margin and pt >= -vh / 2 + margin and pr <= vw / 2 - margin,
         tag .. ": panel inside safe margin")
-    assert(math.min(vw / 2 - pr, vh / 2 - pb) < margin + 2, tag .. ": panel fills the free space")
+    assert(pb <= vh / 2 - hotbar, string.format("%s: panel bottom %.0f covers the hotbar band (%.0f)", tag, pb, vh / 2 - hotbar))
+    assert(math.min(vw / 2 - pr, pt + vh / 2) < margin + 2, tag .. ": panel fills the free space")
     for _, w in ipairs({ ctitle, cstatus }) do
         local l, t, r, b = rect(w)
         assert(l >= pl and r <= pr and t >= pt and b <= pb, tag .. ": text outside panel " .. w.__name)
@@ -357,15 +360,36 @@ for _, c in ipairs(cases) do
     assert(f.FontObject == fontAsset and f.Size >= 9, tag .. ": status font")
     assert(lastCall(cstatus.__name, "SetAutoWrapText").args[1] == true, tag .. ": status wraps")
     assert(lastCall(cstatus.__name, "SetClipping"), tag .. ": status clipped")
-    local _, st, _, sb, ssz = rect(cstatus)
+    local sl, st, sr, sb, ssz = rect(cstatus)
+    assert(sb <= pb - 2 and sl >= pl + 2 and sr <= pr - 2, tag .. ": footer text has padding inside the bar")
     local text = lastText(cstatus)
     local lines = 0
+    local em = f.Size * 4 / 3            -- UMG font size is in points (96 DPI)
     for line in (text .. "\n"):gmatch("(.-)\n") do
         lines = lines + 1
-        -- texgyreadventor averages ~0.55 em per glyph; allow a little slack
-        assert(#line * f.Size * 0.55 <= ssz.X, string.format("%s: status line too wide for %.0f: %s", tag, ssz.X, line))
+        -- texgyreadventor averages ~0.55 em per glyph
+        assert(utf8.len(line) * em * 0.55 <= ssz.X, string.format("%s: status line too wide for %.0f: %s", tag, ssz.X, line))
     end
     assert(lines == 2, tag .. ": two status lines")
+    assert(lines * em * 1.25 <= ssz.Y, string.format("%s: %d lines of %.0f pt do not fit %.0f high", tag, lines, f.Size, ssz.Y))
+    local tf = lastCall(ctitle.__name, "SetFont").args[1]
+    local _, _, _, _, tsz = rect(ctitle)
+    assert(tf.Size * 4 / 3 * 1.25 <= tsz.Y, tag .. ": title fits its header")
+end
+-- The longest footer (calibration) still fits on the narrowest (portrait) screen
+do
+    World.viewport = { X = 1080, Y = 1920, scale = 1 }
+    frames(15)
+    press("KEY_F8"); frame()
+    local st = role(20)
+    local text = lastText(st)
+    assert(text:find("Calibration"), "calibration footer: " .. tostring(text))
+    local f = lastCall(st.__name, "SetFont").args[1]
+    local _, _, _, _, ssz = rect(st)
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+        assert(utf8.len(line) * f.Size * 4 / 3 * 0.55 <= ssz.X, "calibration line too wide: " .. line)
+    end
+    press("KEY_F8"); frame()
 end
 -- Everything was laid out on the existing widget, nothing rebuilt
 assert(hostWidget == hostBefore, "resize reuses the overlay")

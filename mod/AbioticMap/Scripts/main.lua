@@ -313,33 +313,51 @@ local function ViewportSlateSize(pc)
     return w / scale, h / scale
 end
 
+-- UMG font sizes are points at 96 DPI: one point is 4/3 Slate units. Text
+-- metrics below are estimates for texgyreadventor (glyphs ~0.55 em wide,
+-- lines ~1.3 em tall) and keep a margin so text never touches its box.
+local PT = 4 / 3
+local GLYPH_W, LINE_H = 0.55, 1.3
+
 -- Pure layout maths, all in Slate units relative to the screen centre.
 -- The panel (bezel) holds a header with the sector name, the 2:1 map screen,
--- and a two-line footer; it is fitted inside the viewport minus a safe margin.
+-- and a padded two-line footer. It is fitted inside the viewport minus a safe
+-- margin, and kept above the bottom HotbarReserve so the hotbar stays visible.
 local function ComputeLayout(vw, vh)
     local short = math.min(vw, vh)
     local L = { vw = vw, vh = vh }
     L.margin = Clamp(short * Config.SafeMargin, 8, 96)
-    L.pad = Clamp(short * 0.014, 4, 18)
-    L.titleSize = math.floor(Clamp(short * 0.026, 12, 30))
-    L.textSize = math.floor(Clamp(short * 0.0165, 9, 18))
-    L.headerH = math.floor(L.titleSize * 1.7)
-    L.lineH = math.ceil(L.textSize * 1.45)
-    L.footerH = L.lineH * 2 + L.pad
+    L.bottom = math.max(L.margin, vh * Config.HotbarReserve)
+    L.pad = Clamp(short * 0.012, 4, 16)
+    L.titleSize = math.floor(Clamp(short * 0.020, 11, 24))
+    L.textSize = math.floor(Clamp(short * 0.0125, 8, 14))
+    L.headerH = math.ceil(L.titleSize * PT * LINE_H) + L.pad
+    L.lineH = math.ceil(L.textSize * PT * LINE_H)
+    L.statusH = L.lineH * 2
+    L.footerH = L.statusH + 2 * L.pad          -- padding above and below the text
     local availW = vw - 2 * L.margin - 2 * L.pad
-    local availH = vh - 2 * L.margin - 2 * L.pad - L.headerH - L.footerH
+    local availH = vh - L.margin - L.bottom - L.pad - L.headerH - L.footerH
     L.mapW = math.max(64, math.min(availW, 2 * availH) * Config.MapScale)
     L.mapH = L.mapW / 2
+    L.statusW = L.mapW - 2 * L.pad
     L.panelW = L.mapW + 2 * L.pad
-    L.panelH = L.mapH + 2 * L.pad + L.headerH + L.footerH
-    local top = -L.panelH / 2
-    L.titleY = top + L.pad + L.headerH / 2
+    L.panelH = L.pad + L.headerH + L.mapH + L.footerH
+    L.panelY = (L.margin - L.bottom) / 2        -- centred in the free band
+    local top = L.panelY - L.panelH / 2
+    L.titleY = top + L.pad + (L.headerH - L.pad) / 2
     L.mapY = top + L.pad + L.headerH + L.mapH / 2
-    L.footerY = L.mapY + L.mapH / 2 + L.pad / 2 + L.footerH / 2
+    L.footerY = L.mapY + L.mapH / 2 + L.footerH / 2
     L.marker = Clamp(L.mapH * 0.05, 16, Config.MarkerSize)
     L.dot = Clamp(L.mapH * 0.014, 5, 12)
     L.cursor = Clamp(L.mapH * 0.04, 14, 32)
     return L
+end
+
+-- Largest font size (<= maxSize) at which every line of s fits in width.
+local function FitTextSize(s, width, maxSize)
+    local longest = 1
+    for line in (s .. "\n"):gmatch("(.-)\n") do longest = math.max(longest, utf8.len(line) or #line) end
+    return math.max(6, math.min(maxSize, math.floor(width / (longest * GLYPH_W * PT))))
 end
 
 local function MapSize()
@@ -392,7 +410,7 @@ end
 
 -- Sizes, positions and fonts; re-run when the viewport size / DPI changes.
 local function ApplyLayout(ui, L)
-    SetBox(ui.panelSlot, L.panelW, L.panelH, 0, 0)
+    SetBox(ui.panelSlot, L.panelW, L.panelH, 0, L.panelY)
     SetBox(ui.screenSlot, L.mapW + 4, L.mapH + 4, 0, L.mapY)
     SetBox(ui.ruleSlot, L.mapW, math.max(1, math.floor(L.pad / 4)), 0, L.mapY - L.mapH / 2 - L.pad / 2)
     SetBox(ui.mapSlot, L.mapW, L.mapH, 0, L.mapY)
@@ -407,9 +425,22 @@ local function ApplyLayout(ui, L)
     ui.markerSlot:SetSize({ X = L.marker, Y = L.marker })
     SetBox(ui.titleSlot, L.mapW, L.headerH, 0, L.titleY)
     StyleText(ui.title, L.titleSize, true, Style.Title)
-    SetBox(ui.statusSlot, L.mapW, L.footerH, 0, L.footerY)
-    StyleText(ui.status, L.textSize, false, Style.Text)
-    SetWrap(ui.status, L.mapW)
+    SetBox(ui.statusSlot, L.statusW, L.statusH, 0, L.footerY)
+    SetWrap(ui.status, L.statusW)
+    ui.statusText, ui.statusSize = nil, nil   -- restyle on the next SetStatus
+end
+
+-- Status text: shrink the font when a line would not fit the footer width.
+local function SetStatus(ui, s)
+    if s == ui.statusText then return end
+    ui.statusText = s
+    local L = State.layout
+    local size = L and FitTextSize(s, L.statusW, L.textSize) or 12
+    if size ~= ui.statusSize then
+        ui.statusSize = size
+        StyleText(ui.status, size, false, Style.Text)
+    end
+    SetText(ui.status, s)
 end
 
 local MAX_DOTS = 8
@@ -616,7 +647,7 @@ local function Refresh()
     if not pawn then
         ShowRow(ui, nil)
         Show(ui.marker, false)
-        SetText(ui.status, "No player character.")
+        SetStatus(ui, "No player character.")
         return
     end
 
@@ -670,7 +701,7 @@ local function Refresh()
         local n = row and UserPoints[row] and #UserPoints[row] or 0
         local fit = (t and n >= 2) and string.format(", fit error %.1f px", t.rms) or ""
         state = string.format("Calibration: %d points%s", n, fit)
-        hints = string.format("Arrows move cursor (Shift fine, Ctrl coarse)   %s record   %s clear   %s done",
+        hints = string.format("Arrows move (Shift fine, Ctrl fast)   %s record   %s clear   %s done",
             K(Config.Keys.Record), K(Config.Keys.ClearPoints), K(Config.Keys.Calibrate))
         if row ~= State.detectedRow then
             state = "Calibration: you are not in this sector"
@@ -689,7 +720,7 @@ local function Refresh()
             K(Config.Keys.Toggle))
     end
     local status = state .. "\n" .. hints
-    SetText(ui.status, status)
+    SetStatus(ui, status)
 end
 
 local function QueueRefresh()
