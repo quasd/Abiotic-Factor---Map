@@ -105,3 +105,9 @@ On Linux with the script: `./install.sh --mod-only`, which keeps them all.
 - **The game crashes at the main menu:** set `HookLoadMap = 0` in `Win64/ue4ss/UE4SS-settings.ini`. The full zip and the script already do this.
 - **The map is blank:** load a save first. The map fills in as you explore or find sector maps. To see everything, set `Config.WorldMapReveal = "all"` in `config.lua`.
 - **Reporting a problem:** press `Ctrl+F9` in game. This writes diagnostics to `UE4SS.log`; send that file.
+
+## Credits
+
+This mod runs on [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) (RE-UE4SS) by the UE4SS team, which makes Lua mods for Unreal Engine games possible. Thank you!
+
+UE4SS is released under the MIT License, Copyright (c) 2022 Narknon. The full zip includes it unchanged, with its licence in `Win64/ue4ss/LICENSE`.

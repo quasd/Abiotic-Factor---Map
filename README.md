@@ -188,3 +188,9 @@ The button markers (`Scripts/buttons.lua`) come from the streamed levels: `pytho
 ## What still needs testing in game
 
 See the checklist in [docs/NOTES.md](docs/NOTES.md#in-game-test-checklist).
+
+## Credits
+
+AbioticMap runs on [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) (RE-UE4SS), the Unreal Engine scripting system by the UE4SS team. It provides the Lua runtime, the Unreal object access and the key bindings that this mod is built on. Thank you!
+
+UE4SS is released under the MIT License, Copyright (c) 2022 Narknon. It is not part of this repository. The install script downloads the official release, and the full release zip includes UE4SS with its `LICENSE` file (`Win64/ue4ss/LICENSE`).
