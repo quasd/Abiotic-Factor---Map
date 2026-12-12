@@ -64,3 +64,19 @@ Do these after `./install.sh` and setting the launch option:
 6. `Page Up`/`Page Down` cycles only through maps you have found. `Home` returns to the current sector.
 7. Join a multiplayer game as a client and repeat steps 3–5.
 8. Send back `…/ue4ss/Mods/AbioticMap/calibration_user.lua` and any `[AbioticMap]` errors from the log.
+
+## Crash at the main menu: UE4SS LoadMap hook (fixed)
+
+The first install crashed about 12 s after the main menu appeared, right after "Engine is initialized". The error was `EXCEPTION_ACCESS_VIOLATION reading 0x0`. Stack, symbolized with `UE4SS.pdb` from the matching `zDEV-UE4SS_v3.0.1-553-gc68f4f7.zip` (its UE4SS.dll is byte-identical to the release):
+
+```
+VCRUNTIME140  +1cc1d   memcpy
+UE4SS         +5a3f4b  RC::Unreal::FURL::FURL(const FURL&)
+UE4SS         +90e07d  RC::Unreal::HookedLoadMap(UEngine*, FWorldContext&, FURL, UPendingNetGame*, FString&)  (Hooks.cpp:588)
+AbioticFactor-Win64-Shipping ...
+```
+
+UE4SS registers its Lua LoadMap pre/post callbacks in `LuaMod::on_program_start` for every install, whether or not any mod uses them. Its detour then copies the `FURL` by value with a layout that doesn't match this engine build, so UE4SS alone crashes the same way. The fix:
+
+- `install.sh` sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. `--mod-only` applies it too.
+- AbioticMap no longer calls `RegisterLoadMapPostHook`. It notices a new world when the cached local PlayerController becomes invalid, then drops its widget and per-world state.

@@ -68,6 +68,18 @@ install_mod_files() {
     done
 }
 
+patch_settings() {
+    # UE4SS's LoadMap hook crashes Abiotic Factor (ACCESS_VIOLATION in FURL copy inside
+    # RC::Unreal::HookedLoadMap on the first tick after the main menu). AbioticMap does
+    # not need it, so turn it off.
+    local ini="$UE4SS_DIR/UE4SS-settings.ini"
+    say "Set HookLoadMap = 0 in $ini (UE4SS LoadMap hook crashes this game)"
+    [[ $DRY -eq 1 ]] && return 0
+    [[ -f "$ini" ]] || die "missing $ini"
+    sed -i 's/^\(HookLoadMap[[:space:]]*=[[:space:]]*\)1/\10/' "$ini"
+    grep -q '^HookLoadMap[[:space:]]*=[[:space:]]*0' "$ini" || die "could not disable HookLoadMap in $ini"
+}
+
 write_mods_lists() {
     # Enable only the UE4SS keybind tools (object/usmap dumps) and this mod.
     local txt="$UE4SS_DIR/Mods/mods.txt" json="$UE4SS_DIR/Mods/mods.json"
@@ -146,6 +158,7 @@ do_install() {
     run cp "$tmp/ue4ss_zip/dwmapi.dll" "$GAME_DIR/dwmapi.dll"
     run mkdir -p "$UE4SS_DIR"
     run cp -r "$tmp/ue4ss_zip/ue4ss/." "$UE4SS_DIR/"
+    patch_settings
     write_mods_lists
     install_mod_files
 
@@ -203,6 +216,7 @@ case "$MODE" in
     install) do_install ;;
     mod-only)
         [[ -d "$UE4SS_DIR/Mods" ]] || die "UE4SS is not installed in $GAME_DIR; run without --mod-only."
+        patch_settings
         install_mod_files
         if [[ -f "$MANIFEST" && $DRY -eq 0 ]] && ! grep -q "^file=ue4ss/Mods/$MOD_NAME/" "$MANIFEST"; then
             (cd "$REPO_DIR/mod" && find "$MOD_NAME" -type f | sed 's#^#file=ue4ss/Mods/#') >>"$MANIFEST"

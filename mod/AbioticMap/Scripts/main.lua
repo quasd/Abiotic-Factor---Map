@@ -123,6 +123,10 @@ local State = {
 
 local function GetLocalPC()
     if Valid(State.pc) then return State.pc end
+    -- A cached controller that went invalid means a new world was loaded (main menu,
+    -- save, server travel). Detected by polling: UE4SS's LoadMap hook crashes this game,
+    -- so RegisterLoadMapPostHook is not used (see docs/NOTES.md).
+    if State.pc ~= nil then State.worldChanged = true end
     State.pc = nil
     local pcs = FindAllOf("PlayerController")
     if pcs then
@@ -452,9 +456,24 @@ local function UpdateDots(ui, row)
     end
 end
 
+local function ResetWorldState()
+    if Valid(State.widget) then pcall(function() State.widget:RemoveFromParent() end) end
+    State.widget, State.ui = nil, nil
+    State.shownRow, State.shownOwned, State.detectedRow, State.level = nil, nil, nil, nil
+    State.owned, State.ownedKnown = {}, false
+    State.calibrating = false
+    State.tick = 0
+    TexCache = {}
+end
+
 local function Refresh()
     State.refreshQueued = false
     if not State.visible then return end
+    GetLocalPC()
+    if State.worldChanged then
+        State.worldChanged = false
+        ResetWorldState()
+    end
     if not EnsureOverlay() then return end
     local ui = State.ui
     local pawn = GetPawn()
@@ -718,14 +737,6 @@ for _, st in ipairs(Steps) do
     Bind("DOWN_ARROW", mods, function() MoveCursor(0, step) end)
 end
 
--- Drop widget references when a new map (main menu, world) loads.
-RegisterLoadMapPostHook(function()
-    State.widget, State.ui, State.pc = nil, nil, nil
-    State.shownRow, State.shownOwned, State.detectedRow, State.level = nil, nil, nil, nil
-    TexCache = {}
-    State.visible = false
-    State.calibrating = false
-end)
 
 local calibrated = 0
 for _, row in ipairs(MapOrder) do if Transforms[row] then calibrated = calibrated + 1 end end

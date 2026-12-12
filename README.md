@@ -26,9 +26,10 @@ The installer:
 2. Copies `dwmapi.dll` and `ue4ss/` into
    `~/.local/share/Steam/steamapps/common/AbioticFactor/AbioticFactor/Binaries/Win64/`.
    To use another folder, pass `--game-dir DIR`.
-3. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
-4. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. An existing `calibration_user.lua` is never overwritten.
-5. Writes `ue4ss/abiotic-map-install-manifest.txt`, which uninstall uses.
+3. Sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. UE4SS's LoadMap hook crashes Abiotic Factor at the main menu; see [docs/NOTES.md](docs/NOTES.md#crash-at-the-main-menu-ue4ss-loadmap-hook-fixed).
+4. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
+5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. An existing `calibration_user.lua` is never overwritten.
+6. Writes `ue4ss/abiotic-map-install-manifest.txt`, which uninstall uses.
 
 The installer refuses to run while the game is running. It also stops if a `dwmapi.dll` or `ue4ss/` exists that it didn't install. With `--force` it installs anyway: it first backs up every file it would overwrite as `*.abiotic-map-backup`, and uninstall restores those files.
 

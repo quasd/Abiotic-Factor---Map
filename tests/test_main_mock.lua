@@ -23,7 +23,7 @@ local function MockObj(name, fields)
     return setmetatable(o, Obj)
 end
 Obj.__index = function(self, k)
-    if k == "IsValid" then return function() return true end end
+    if k == "IsValid" then return function(o) return not rawget(o, "__dead") end end
     if k == "GetFullName" then return function(s) return s.__name end end
     if k == "GetAddress" then return function(s) return s.__addr end end
     -- any other method: record and return a generic mock (e.g. canvas slot)
@@ -81,9 +81,11 @@ local function NewWidgetObj(className)
 end
 
 local hostWidget
+local currentPC   -- set when the test simulates a new world
 local WBL = MockObj("Default__WidgetBlueprintLibrary", {
     Create = function(_, owner, cls, owningPlayer)
-        assert(owner == pc and owningPlayer == pc, "Create owner")
+        local want = currentPC or pc
+        assert(owner == want and owningPlayer == want, "Create owner")
         hostWidget = MockObj("W_TraderItem_Entry_Blank_C_0", { WidgetTree = MockObj("WidgetTree") })
         return hostWidget
     end,
@@ -120,7 +122,7 @@ LoadAsset = function(path)
     return Invalid
 end
 FindAllOf = function(cls)
-    if cls == "PlayerController" then return { pc } end
+    if cls == "PlayerController" then return { currentPC or pc } end
     return nil
 end
 StaticConstructObject = function(cls, outer)
@@ -132,7 +134,7 @@ FName = function(s) return FNameMock(s) end
 Key = setmetatable({}, { __index = function(_, k) return "KEY_" .. k end })
 ModifierKey = setmetatable({}, { __index = function(_, k) return "MOD_" .. k end })
 
-local binds, loops, gameQueue, loadMapHooks = {}, {}, {}, {}
+local binds, loops, gameQueue = {}, {}, {}
 RegisterKeyBind = function(k, a, b)
     local mods, fn = nil, a
     if b then mods, fn = a, b end
@@ -142,7 +144,9 @@ RegisterKeyBind = function(k, a, b)
 end
 LoopAsync = function(ms, fn) loops[#loops + 1] = fn end
 ExecuteInGameThread = function(fn) gameQueue[#gameQueue + 1] = fn end
-RegisterLoadMapPostHook = function(fn) loadMapHooks[#loadMapHooks + 1] = fn end
+-- UE4SS's LoadMap hook crashes Abiotic Factor (HookLoadMap = 0), so the mod must not use it.
+RegisterLoadMapPostHook = function() error("mod must not use RegisterLoadMapPostHook") end
+RegisterLoadMapPreHook = RegisterLoadMapPostHook
 
 local printed = {}
 local realPrint = print
@@ -258,6 +262,21 @@ assert(lastText(title):find("Level 2"), "persistent level keeps sector")
 World.level = "Facility_DarkFusion"
 frames(15)
 assert(lastText(title) == "Unknown area", "unmapped level")
+
+-- New world (e.g. back to menu and load a save): old PC and widget die, a new PC appears.
+World.level = "Facility_Office1"
+local oldHost = hostWidget
+rawset(pc, "__dead", true); rawset(oldHost, "__dead", true)
+currentPC = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:PersistentLevel.PC_2", {
+    IsLocalController = function() return true end,
+    GetControlRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+    Pawn = pawn,
+})
+frames(2)
+assert(hostWidget ~= oldHost, "overlay rebuilt for the new world")
+assert(lastCall(hostWidget.__name, "AddToViewport"), "new overlay added to viewport")
+title = created[#created - 1]
+assert(lastText(title):find("Office Sector %- Level 1"), "sector re-detected after world change: " .. tostring(lastText(title)))
 
 -- Diagnostics and close
 press("KEY_F9+MOD_CONTROL")
