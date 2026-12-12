@@ -3613,7 +3613,14 @@ function State.SkyFix.Ensure()
         if not Valid(comp) then error("AddComponentByClass returned no component") end
         local missed = {}
         for _, name in ipairs(f.copy) do
-            if not pcall(function() comp[name] = main[name] end) then missed[#missed + 1] = name end
+            local ok = pcall(function() comp[name] = main[name] end)
+            if not ok then   -- colour structs: copy as a plain table
+                ok = pcall(function()
+                    local v = main[name]
+                    comp[name] = { R = v.R, G = v.G, B = v.B, A = v.A }
+                end)
+            end
+            if not ok then missed[#missed + 1] = name end
         end
         owner:FinishAddComponent(comp, false, xf)
         f.comp = comp
