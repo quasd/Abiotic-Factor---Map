@@ -1265,6 +1265,17 @@ do
         -- "all" also shows the ones not met yet; false hides them
         C.WorldMapNPCs = "all"; step()
         assert(shown() == "Abe,Janet,TRADER", "all NPCs: " .. shown())
+        -- walking: NPCs leaving the view keep the others' markers as they are
+        do
+            local n0 = #calls
+            for i = 1, 20 do World.loc = { X = 0, Y = 150 * i, Z = 100 }; frame() end
+            local texts = 0
+            for i = n0 + 1, #calls do if calls[i].m == "SetText" and created[npcBase + 1] then
+                for j = npcBase + 1, #created do if calls[i].obj == created[j].__name then texts = texts + 1 end end
+            end end
+            assert(texts == 0, "walking relabels NPC markers: " .. texts)
+            World.loc = { X = 0, Y = 0, Z = 100 }; frames(3)
+        end
         C.WorldMapNPCs = false; step()
         assert(shown() == "", "WorldMapNPCs = false hides NPCs: " .. shown())
         C.WorldMapNPCs = nil

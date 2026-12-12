@@ -2713,26 +2713,31 @@ local function RefreshWorld(ui, pawn)
         local ok, err = State.Timed("npcs", NPC.Update, pawn, State.tick == 8)
         if not ok and not NPC.errLogged then NPC.errLogged = true; Log("npcs: %s", tostring(err)) end
     end
+    -- One widget pair per NPC (by id), not per slot in the visible list: with
+    -- per-slot reuse, one NPC crossing the view edge while walking or panning
+    -- shifted every later marker (new text, icon, position) each update.
+    -- At most 4 new pairs per update, so opening the map does not stall.
     w.npcs = w.npcs or {}
     local npcs = NPC.Shown()
     State.Mark("npc widgets")
     local nsz = Clamp(L.mapW * 0.015, 13, 20)
-    local nShown = 0
+    local seen, made = {}, 0
     for _, it in ipairs(npcs) do
         local e = it.e
         local nu, nv = WV.ToMap(e.x, e.y)
         local x, y = (nu - cu) * k, (nv - cv) * k
-        if math.abs(x) <= halfW and math.abs(y) <= halfH then
-            nShown = nShown + 1
-            local wg = w.npcs[nShown]
+        local wg = w.npcs[it.id]
+        if math.abs(x) <= halfW and math.abs(y) <= halfH and (wg or made < 4) then
+            seen[it.id] = true
             if not wg then
+                made = made + 1
                 wg = {}
                 wg.img = NewWidget("/Script/UMG.Image", ui.tree)
                 wg.slot = Place(w.content, wg.img, 503)
                 wg.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
                 wg.tslot = Place(w.content, wg.tb, 1002, 0, 0.5)
                 wg.tslot:SetAutoSize(true)
-                w.npcs[nShown] = wg
+                w.npcs[it.id] = wg
             end
             if wg.vendor ~= e.vendor then
                 local tex = FindOrLoad(e.vendor and (Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase")
@@ -2762,9 +2767,11 @@ local function RefreshWorld(ui, pawn)
             Show(wg.tb, true)
         end
     end
-    for i = nShown + 1, #w.npcs do
-        Show(w.npcs[i].img, false)
-        Show(w.npcs[i].tb, false)
+    for id, wg in pairs(w.npcs) do
+        if not seen[id] then
+            Show(wg.img, false)
+            Show(wg.tb, false)
+        end
     end
 
     local panned = State.panU ~= 0 or State.panV ~= 0 or not located   -- the cross: where P drops a waypoint
@@ -3500,9 +3507,10 @@ function State.Sky.AfterHitch(gap)
             local d = "?"
             pcall(function()
                 local c = a.LightComponent
-                d = string.format("%s vis=%s cube=%s", a:GetFullName():match("[^%.:]+%.[^%.:]+:PersistentLevel%.(.*)$")
+                d = string.format("%s vis=%s cube=%s source=%s realtime=%s mobility=%s", a:GetFullName():match("[^%.:]+%.[^%.:]+:PersistentLevel%.(.*)$")
                     or a:GetFullName(), tostring(c:IsVisible()),
-                    c.Cubemap and Valid(c.Cubemap) and c.Cubemap:GetFName():ToString() or "none")
+                    c.Cubemap and Valid(c.Cubemap) and c.Cubemap:GetFName():ToString() or "none",
+                    tostring(c.SourceType), tostring(c.bRealTimeCapture), tostring(c.Mobility))
                 d = a:GetFullName():match("/Game/Maps/([^%.]+)") .. ":" .. d
             end)
             parts[#parts + 1] = d
