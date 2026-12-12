@@ -140,7 +140,7 @@ The facility map (`render_world_map.py`), the tram lines and the buttons are gen
 
 ## Risks / unknowns (no in-game run yet)
 
-- Beds, bags, NPCs and keypads are tracked with `NotifyOnNewObject` (UE4SS calls it for subclasses too), after one `FindAllOf` per class when the class first loads. `FindAllOf` walks every object and caused visible stutter. Log lines `track <class>: N found` show the one-off scan; if markers stop updating, the hook isn't firing.
+- Beds, bags, NPCs and keypads are listed with `GameplayStatics.GetAllActorsOfClass` (per-class, cheap). `FindAllOf` walks every object (~30 ms here) and caused stutter; it runs once per class to check, and is the fallback (log: `track <class>: GetAllActorsOfClass works/not usable`). `NotifyOnNewObject` crashed the game inside UE4SS (multiplayer client, 2026-12-12), so it is not used.
 
 1. The `WidgetBlueprintLibrary:Create` + root swap approach renders. If it doesn't, the log shows `overlay build error` or `overlay not built`.
 2. `LoadAsset` resolves the font and icon paths (the mod tries the object path, then the package path).

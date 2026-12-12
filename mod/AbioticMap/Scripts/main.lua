@@ -194,47 +194,6 @@ local function Find(path)
     return nil
 end
 
--- Live objects of a class. FindAllOf walks every object and stalls a frame, so
--- it runs once per class, when the class is first loaded; after that UE4SS's
--- construct hook (NotifyOnNewObject, which also reports subclasses) adds new ones.
-local Track = {
-    paths = {
-        Deployed_Furniture_Bed_ParentBP_C = "/Game/Blueprints/DeployedObjects/Furniture/Deployed_Furniture_Bed_ParentBP.Deployed_Furniture_Bed_ParentBP_C",
-        Abiotic_PlayerCorpse_C = "/Game/Blueprints/Characters/Abiotic_PlayerCorpse.Abiotic_PlayerCorpse_C",
-        NarrativeNPC_ParentBP_C = "/Game/Blueprints/Characters/NarrativeNPCs/NarrativeNPC_ParentBP.NarrativeNPC_ParentBP_C",
-        Button_Keypad_C = "/Game/Blueprints/Environment/Switches/Button_Keypad.Button_Keypad_C",
-    },
-    lists = {},             -- class -> { objs = address -> { o, name } }
-}
-function Track.Add(t, o)
-    local addr, name
-    pcall(function() addr = o:GetAddress(); name = o:GetFullName() end)
-    if addr and name and not name:find("Default__", 1, true) then t.objs[addr] = { o = o, name = name } end
-end
--- The objects of class cls (short name) that still exist. Must run on the game thread.
-function Track.All(cls)
-    local t = Track.lists[cls]
-    if not t then t = { objs = {} }; Track.lists[cls] = t end
-    if not t.on then
-        -- No instances can exist before their class is loaded.
-        if not Find(Track.paths[cls]) then return {} end
-        t.on = true
-        local ok, err = pcall(NotifyOnNewObject, Track.paths[cls], function(o) Track.Add(t, o) end)
-        if not ok then Log("track %s: %s", cls, tostring(err)) end
-        local t0 = os.clock()
-        local all = FindAllOf(cls) or {}
-        for _, o in ipairs(all) do Track.Add(t, o) end
-        Log("track %s: %d found, scan took %.0f ms", cls, #all, (os.clock() - t0) * 1000)
-    end
-    local out = {}
-    for addr, e in pairs(t.objs) do
-        -- the name check catches a freed address reused by another object
-        local ok, same = pcall(function() return Valid(e.o) and e.o:GetFullName() == e.name end)
-        if ok and same then out[#out + 1] = e.o else t.objs[addr] = nil end
-    end
-    return out
-end
-
 -- Find an asset, loading it if necessary. Must run on the game thread.
 local function FindOrLoad(objectPath)
     local o = Find(objectPath)
@@ -339,6 +298,54 @@ local function GetLocalPC()
         end
     end
     return nil
+end
+
+-- Loaded actors of a class. FindAllOf walks every object and stalls a frame;
+-- GameplayStatics.GetAllActorsOfClass only looks at that class. FindAllOf is
+-- used once per class to check it, and instead if it does not work.
+local Track = {
+    paths = {
+        Deployed_Furniture_Bed_ParentBP_C = "/Game/Blueprints/DeployedObjects/Furniture/Deployed_Furniture_Bed_ParentBP.Deployed_Furniture_Bed_ParentBP_C",
+        Abiotic_PlayerCorpse_C = "/Game/Blueprints/Characters/Abiotic_PlayerCorpse.Abiotic_PlayerCorpse_C",
+        NarrativeNPC_ParentBP_C = "/Game/Blueprints/Characters/NarrativeNPCs/NarrativeNPC_ParentBP.NarrativeNPC_ParentBP_C",
+        Button_Keypad_C = "/Game/Blueprints/Environment/Switches/Button_Keypad.Button_Keypad_C",
+    },
+    checked = {},           -- class -> true (GetAllActorsOfClass works) / false (use FindAllOf)
+}
+function Track.Actors(cls)
+    local c = Find(Track.paths[cls])
+    if not c then return nil end   -- class not loaded: no instances
+    local out, list = {}, {}
+    local ok, err = pcall(function()
+        Find("/Script/Engine.Default__GameplayStatics"):GetAllActorsOfClass(GetLocalPC(), c, out)
+    end)
+    if not ok then return nil, err end
+    for _, v in ipairs(out) do
+        local okg, o = pcall(function() return v:get() end)
+        if not (okg and Valid(o)) then o = v end
+        if Valid(o) then list[#list + 1] = o end
+    end
+    return list
+end
+-- The loaded objects of class cls (short name). Must run on the game thread.
+function Track.All(cls)
+    if Track.checked[cls] == false then return FindAllOf(cls) or {} end
+    local t0 = os.clock()
+    local list, err = Track.Actors(cls)
+    if Track.checked[cls] == nil and (list or err) then
+        local ms = (os.clock() - t0) * 1000
+        local all = FindAllOf(cls) or {}
+        local n = 0
+        for _, o in ipairs(all) do
+            if Valid(o) and not o:GetFullName():find("Default__", 1, true) then n = n + 1 end
+        end
+        Track.checked[cls] = list ~= nil and #list >= n
+        Log("track %s: GetAllActorsOfClass %s (%s of %d in %.2f ms)%s", cls,
+            Track.checked[cls] and "works" or "not usable, using FindAllOf",
+            list and #list or "error", n, ms, err and (": " .. tostring(err)) or "")
+        if not Track.checked[cls] then return all end
+    end
+    return list or {}
 end
 
 local function GetPawn()

@@ -61,7 +61,7 @@ local function MockObj(name, fields)
     return setmetatable(o, Obj)
 end
 Obj.__index = function(self, k)
-    if k == "IsValid" then return function(o) return not rawget(o, "__dead") and not rawget(o, "__gone") end end
+    if k == "IsValid" then return function(o) return not rawget(o, "__dead") end end
     if k == "GetFullName" then return function(s) return s.__name end end
     if k == "GetAddress" then return function(s) return s.__addr end end
     -- any other method: record and return a generic mock (e.g. canvas slot)
@@ -228,30 +228,20 @@ local known = {
     ["/Script/UMG.WidgetComponent"] = MockObj("Class /Script/UMG.WidgetComponent"),
     ["/Game/Blueprints/Characters/Abiotic_CharacterProgressionComponent.Abiotic_CharacterProgressionComponent_C"] = MockObj("Class Prog"),
 }
--- Classes the mod tracks with NotifyOnNewObject; their objects are the World lists.
+-- Classes the mod lists with GetAllActorsOfClass; their actors are the World lists.
 local tracked = {
     ["/Game/Blueprints/DeployedObjects/Furniture/Deployed_Furniture_Bed_ParentBP.Deployed_Furniture_Bed_ParentBP_C"] = "beds",
     ["/Game/Blueprints/Characters/Abiotic_PlayerCorpse.Abiotic_PlayerCorpse_C"] = "corpses",
     ["/Game/Blueprints/Characters/NarrativeNPCs/NarrativeNPC_ParentBP.NarrativeNPC_ParentBP_C"] = "npcs",
     ["/Game/Blueprints/Environment/Switches/Button_Keypad.Button_Keypad_C"] = "keypads",
 }
-for path in pairs(tracked) do known[path] = MockObj("Class " .. path) end
-local newObjectHooks = {}   -- { list, fn, seen }
-NotifyOnNewObject = function(path, fn)
-    assert(tracked[path], "unexpected NotifyOnNewObject " .. path)
-    newObjectHooks[#newObjectHooks + 1] = { list = tracked[path], fn = fn, seen = {} }
+for path in pairs(tracked) do
+    known[path] = MockObj("Class " .. path, { __list = tracked[path] })
 end
--- Objects added to a World list are "constructed"; objects taken out are gone.
-local function construct()
-    for _, h in ipairs(newObjectHooks) do
-        local now = {}
-        for _, o in ipairs(World[h.list] or {}) do
-            now[o] = true
-            rawset(o, "__gone", nil)
-            if not h.seen[o] then h.fn(o) end
-        end
-        for o in pairs(h.seen) do if not now[o] then rawset(o, "__gone", true) end end
-        h.seen = now
+known["/Script/Engine.Default__GameplayStatics"].GetAllActorsOfClass = function(_, ctx, cls, out)
+    assert(ctx, "needs a world context")
+    for _, o in ipairs(World[rawget(cls, "__list")] or {}) do
+        if not rawget(o, "__dead") then out[#out + 1] = { get = function() return o end } end
     end
 end
 local loadable = {}   -- assets that only exist after LoadAsset
@@ -334,11 +324,10 @@ local function flush()
 end
 local function frame()
     texImports = 0
-    construct()
     for _, l in ipairs(loops) do l() end
     flush()
 end
-local function press(id) texImports = 0; construct(); assert(binds[id], "no bind " .. id)(); flush() end
+local function press(id) texImports = 0; assert(binds[id], "no bind " .. id)(); flush() end
 local function frames(n) for _ = 1, n do frame() end end
 
 local function lastCall(objPrefix, method)
@@ -1262,7 +1251,7 @@ do
         World.npcs = nil
         os.time = realTime
         assert(maxTexImports == 1, "at most one layer PNG loaded per frame: " .. maxTexImports)
-        -- FindAllOf (a frame stall) runs once per class; NotifyOnNewObject does the rest
+        -- FindAllOf (a frame stall) runs once per class, to check GetAllActorsOfClass
         for _, c in ipairs({ "NarrativeNPC_ParentBP_C", "Deployed_Furniture_Bed_ParentBP_C",
                 "Abiotic_PlayerCorpse_C", "Button_Keypad_C" }) do
             assert((scans[c] or 0) <= 1, c .. " scanned " .. tostring(scans[c]) .. " times")
