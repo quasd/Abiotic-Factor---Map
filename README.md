@@ -84,6 +84,7 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua` and `bed.lua`, if an
 | `Page Up` / `Page Down`, mouse wheel | facility map | zoom in / out |
 | arrows (Shift = small, Ctrl = large steps) | facility map | pan |
 | `Home` | facility map | centre on yourself again |
+| `L` | facility map | show / hide the colour legend |
 | `P` | facility map | add a waypoint at the view centre (where you are, unless you panned) |
 | `Del` | facility map | remove the waypoint nearest the view centre |
 | `Ctrl+Del` | facility map | remove all waypoints |
@@ -105,9 +106,11 @@ The facility map is one seamless plan of the facility, built offline from the le
 - **Tram:** tram tracks are drawn as amber lines and stations as white diamonds, wherever they run near a revealed area. Tunnels between areas belong to the nearest one. `Config.WorldMapTram = false` hides them.
 - **Buttons:** useful buttons show as small squares in revealed areas:
   - blue: the two weather stop buttons. "Ends Radiation leak" is in MF West (crane room); "Ends Fog" is in Office 3. Their names are always shown.
-  - green: the 10 vehicle recall stations and the cart recall button. Their names show when you zoom in (`Config.WorldMapButtonLabelSpan`).
-  - orange: keypads (84, one marker per door). The name gives the clearance class and the item that opens it without the code: "Class 3 (Hacker T3)". Class 1 opens with the plain Keypad Hacker; Class 6 needs the Gatekey. The names show when you zoom in. `Config.WorldMapKeypads = false` hides keypads.
+  - green: the 10 vehicle recall stations and the cart recall button ("Vehicle recall", "Cart recall").
+  - orange: keypads (84, one marker per door). The name gives the clearance class and the item that opens it without the code: "Class 3 (Hacker T3)". Class 1 opens with the plain Keypad Hacker; Class 6 needs the Gatekey. `Config.WorldMapKeypads = false` hides keypads.
+  - Zoomed out, recall and keypad names are short: "Vehicle", "Cart", or just the item a keypad needs ("Hacker T3", "Gatekey"). Zoomed in (`Config.WorldMapButtonLabelSpan`), they are shown in full. A name goes on the right of its marker, or the left if that side is taken; where names would overlap, some are left out until you zoom in.
   - `Config.WorldMapButtons = false` hides the other buttons. Tram call buttons are not marked; they are at the tram stations.
+- **Legend:** a box in the map's bottom-left corner says what each colour and symbol means: you, other players, your bed, waypoints, tram track and stations, the three kinds of button, and faded floors. `L` hides or shows it; `Config.WorldMapLegend = false` starts with it hidden. Rows for markers you have turned off are left out.
 - **Waypoints:** press `P` to mark a spot. It goes where you stand. To place it elsewhere, pan with the arrows first; a small pink cross shows the view centre while you are panned.
   - Each waypoint is a pink diamond with its number and its distance from you, such as "2  140 m". Waypoints outside the view stay at the map edge in their direction, dimmed.
   - `Del` removes the waypoint nearest the view centre; `Ctrl+Del` removes all of them.

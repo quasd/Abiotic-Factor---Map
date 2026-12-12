@@ -749,6 +749,33 @@ do
     assert(not visible(kpBtn) and not visible(kpTxt) and visible(vehBtn), "WorldMapKeypads = false hides only keypads")
     package.loaded["config"].WorldMapKeypads = true; frame()
 
+    -- Legend: a box in the map's bottom-left corner naming each colour; L toggles it
+    local lgBg = created[ci + 25]
+    local function legendRow(text)
+        for j = ci + 26, ci + 26 + 2 * 12, 2 do
+            if lastText(created[j + 1]) == text then return created[j], created[j + 1] end
+        end
+    end
+    assert(visible(lgBg), "legend shown by default")
+    for _, t in ipairs({ "You", "Your bed", "Tram track", "Tram station", "Button: ends a weather event",
+                         "Keypad: its code, or the hacker named", "Faded: another floor" }) do
+        local img, tb = legendRow(t)
+        assert(tb and visible(img) and visible(tb), "legend row: " .. t)
+    end
+    local wimg, wtb = legendRow("Waypoint (P add, Del remove)")
+    assert(wtb and visible(wtb), "waypoint legend row names the keys")
+    assert(lastCall(wimg.__name, "SetRenderTransformAngle").args[1] == 45, "waypoint swatch is a diamond")
+    local lgPos, lgSize = slotCall(lgBg, "SetPosition"), slotCall(lgBg, "SetSize")
+    local cw = slotCall(clip, "SetSize")
+    assert(lgPos.X >= -cw.X / 2 and lgPos.Y + lgSize.Y <= cw.Y / 2 and lgPos.Y > 0, "legend in the bottom-left corner")
+    package.loaded["config"].WorldMapKeypads = false; frame()
+    assert(not visible((legendRow("Keypad: its code, or the hacker named"))), "keypad row hidden with the keypads")
+    package.loaded["config"].WorldMapKeypads = true; frame()
+    press("KEY_L"); frame()
+    assert(not visible(lgBg) and not visible((legendRow("You"))), "L hides the legend")
+    press("KEY_L"); frame()
+    assert(visible(lgBg), "L shows it again")
+
     -- The footer key hints fit the narrowest (portrait) screen
     World.viewport = { X = 1080, Y = 1920, scale = 1 }
     frames(15)
@@ -844,10 +871,12 @@ do
     assert(not bedFile():find("server", 1, true), "forgotten bed saved: " .. bedFile())
     World.beds = nil
     local Cb = package.loaded["config"]
-    Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: recall names hidden
-    assert(visible(vehBtn) and not visible(vehTxt), "recall label hidden when zoomed out")
+    Cb.WorldMapButtonLabelSpan = 5000; frame()   -- view wider than this: short names
+    assert(visible(vehBtn) and visible(vehTxt) and lastText(vehTxt) == "Vehicle",
+        "short recall name when zoomed out: " .. tostring(lastText(vehTxt)))
+    assert(lastText(kpTxt) == "Hacker T3", "short keypad name: " .. tostring(lastText(kpTxt)))
     press("KEY_PAGE_UP"); frame()
-    assert(visible(vehTxt), "recall label back when zoomed in")
+    assert(visible(vehTxt) and lastText(vehTxt) == "Vehicle recall", "full recall name when zoomed in")
     press("KEY_PAGE_DOWN"); Cb.WorldMapButtonLabelSpan = nil; frame()
     local mapW = slotCall(clip, "SetSize").X
     local function size1() return slotCall(imgs[1], "SetSize").X end

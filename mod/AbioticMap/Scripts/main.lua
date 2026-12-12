@@ -53,7 +53,9 @@ local BUTTON_COLOR = {
 }
 local WEATHER_NAMES = { RadLeak = "Radiation leak", Fog = "Fog", Blackout = "Blackout",
     ColdSnap = "Cold snap", Spores = "Spores", BlackFog = "Black fog" }
-local function ButtonLabel(b)
+-- The name beside a button marker. short: the version shown when zoomed out
+-- (what a keypad needs, what a recall button calls).
+local function ButtonLabel(b, short)
     if b.kind == "weather" then
         return "Ends " .. (WEATHER_NAMES[b.weather] or b.weather or "weather")
     end
@@ -61,9 +63,10 @@ local function ButtonLabel(b)
         -- opens with its code, or a Keypad Hacker of its class (class 6: the Gatekey)
         local c = b.class or 1
         local item = c >= 6 and "Gatekey" or (c == 1 and "Hacker" or ("Hacker T" .. c))
-        return string.format("Class %d (%s)", c, item)
+        return short and item or string.format("Class %d (%s)", c, item)
     end
-    return b.kind == "cart" and "Cart recall" or "Vehicle recall"
+    if b.kind == "cart" then return short and "Cart" or "Cart recall" end
+    return short and "Vehicle" or "Vehicle recall"
 end
 -- Personal waypoints (P on the facility map), saved in <mod>/waypoints.lua.
 local WaypointsPath = ModDir .. "/waypoints.lua"
@@ -159,6 +162,7 @@ local State = {
     others = {}, selfPager = false,
     worldSpan = nil,        -- facility map zoom: world units across the map width
     panU = 0, panV = 0,     -- facility map pan from the player (world units)
+    legend = Config.WorldMapLegend ~= false,   -- colour key in the map corner
 }
 
 -- Nameplates over other players' heads (a second, separate overlay widget).
@@ -1097,6 +1101,96 @@ local function WorldTexture(i)
     return nil
 end
 
+-- Legend: what each colour and symbol on the facility map means. A row shows
+-- only while its markers are turned on (on = nil: always).
+local Legend = {}
+function Legend.Rows()
+    local K = KeyLabel
+    local function buttons() return Config.WorldMapButtons ~= false end
+    return {
+        { shape = "square", color = Config.MarkerColor, text = "You" },
+        { shape = "square", color = Config.OtherPlayerColor,
+          text = Config.RequirePager ~= "off" and "Other players (needs a pager locator)" or "Other players" },
+        { shape = "icon", color = Bed.color, text = "Your bed",
+          on = function() return Config.WorldMapBed ~= false end },
+        { shape = "diamond", color = WAYPOINT_COLOR,
+          text = string.format("Waypoint (%s add, %s remove)", K(Config.Keys.Waypoint), K(Config.Keys.RemoveWaypoint)) },
+        { shape = "bar", color = TRAM_COLOR, text = "Tram track",
+          on = function() return Config.WorldMapTram ~= false end },
+        { shape = "diamond", color = Style.Lit, text = "Tram station",
+          on = function() return Config.WorldMapTram ~= false end },
+        { shape = "square", color = BUTTON_COLOR.weather, text = "Button: ends a weather event", on = buttons },
+        { shape = "square", color = BUTTON_COLOR.vehicle, text = "Button: recalls a vehicle or cart", on = buttons },
+        { shape = "square", color = BUTTON_COLOR.keypad, text = "Keypad: its code, or the hacker named",
+          on = function() return Config.WorldMapKeypads ~= false end },
+        { shape = "faded", color = { R = 0.55, G = 0.6, B = 0.62, A = 0.4 }, text = "Faded: another floor" },
+    }
+end
+
+function Legend.Build(ui, clip)
+    local tree = ui.tree
+    local lg = { rows = {} }
+    lg.bg = NewWidget("/Script/UMG.Image", tree)
+    lg.bgSlot = Place(clip, lg.bg, 1100, 0, 0)
+    lg.bg:SetColorAndOpacity({ R = 0.012, G = 0.016, B = 0.02, A = 0.82 })
+    Show(lg.bg, false)
+    for _, r in ipairs(Legend.Rows()) do
+        local img = NewWidget("/Script/UMG.Image", tree)
+        if r.shape == "icon" then
+            local tex = FindOrLoad(Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed")
+            if tex then img:SetBrushFromTexture(tex, false) end
+        end
+        if r.shape == "diamond" then img:SetRenderTransformAngle(45) end
+        img:SetColorAndOpacity(r.color)
+        local slot = Place(clip, img, 1101)
+        Show(img, false)
+        local tb = NewWidget("/Script/UMG.TextBlock", tree)
+        local tslot = Place(clip, tb, 1101, 0, 0.5)
+        tslot:SetAutoSize(true)
+        SetText(tb, r.text)
+        Show(tb, false)
+        lg.rows[#lg.rows + 1] = { row = r, img = img, slot = slot, tb = tb, tslot = tslot }
+    end
+    return lg
+end
+
+-- Lay the legend out in the map's bottom-left corner (or hide it).
+function Legend.Refresh(lg, halfW, halfH, size)
+    local rows = {}
+    for _, lr in ipairs(lg.rows) do
+        local on = State.legend and (lr.row.on == nil or lr.row.on())
+        if on then rows[#rows + 1] = lr end
+        Show(lr.img, on)
+        Show(lr.tb, on)
+    end
+    Show(lg.bg, #rows > 0)
+    if #rows == 0 then return end
+    local lineH = math.ceil(size * PT * LINE_H)
+    local sw = math.floor(size * PT * 0.8)            -- swatch size
+    local pad = math.max(4, math.floor(size * 0.6))
+    local longest = 1
+    for _, lr in ipairs(rows) do longest = math.max(longest, utf8.len(lr.row.text) or #lr.row.text) end
+    local boxW = 3 * pad + sw + math.ceil(longest * size * PT * GLYPH_W)
+    local boxH = 2 * pad + #rows * lineH
+    local x0, y0 = -halfW + 6, halfH - 6 - boxH
+    lg.bgSlot:SetSize({ X = boxW, Y = boxH })
+    lg.bgSlot:SetPosition({ X = x0, Y = y0 })
+    local sx = x0 + pad + sw / 2
+    for i, lr in ipairs(rows) do
+        local y = y0 + pad + (i - 0.5) * lineH
+        local shape = lr.row.shape
+        local w, h = sw, sw
+        if shape == "bar" then w, h = sw * 1.4, math.max(2, sw * 0.3)
+        elseif shape == "diamond" then w, h = sw * 0.75, sw * 0.75
+        elseif shape == "icon" then w, h = sw * 1.25, sw * 1.25 end
+        lr.slot:SetSize({ X = w, Y = h })
+        lr.slot:SetPosition({ X = sx, Y = y })
+        if lr.size ~= size then StyleText(lr.tb, size, false, Style.Title, JUSTIFY_LEFT); lr.size = size end
+        lr.tslot:SetPosition({ X = x0 + 2 * pad + sw, Y = y })
+    end
+    lg.boxW, lg.boxH = boxW, boxH
+end
+
 -- Widgets: a clipping canvas the size of the map, one image per layer and a
 -- name per sector. Built on first use.
 local function BuildWorld(ui)
@@ -1155,7 +1249,7 @@ local function BuildWorld(ui)
         tslot:SetAutoSize(true)
         SetText(tb, ButtonLabel(b))
         Show(tb, false)
-        w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b,
+        w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b, text = ButtonLabel(b),
             layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
     end
     -- Bed: the game's bed icon (a plain square if it cannot be loaded) and a label.
@@ -1185,6 +1279,7 @@ local function BuildWorld(ui)
         Show(img, false)
         w.cross[i] = img
     end
+    w.legend = Legend.Build(ui, w.clip)
     ui.world = w
     local L = State.layout
     if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
@@ -1272,28 +1367,64 @@ local function RefreshWorld(ui, pawn)
         Show(st.img, on)
     end
 
-    -- Buttons in revealed levels.
+    -- Legend in the bottom-left corner; button names keep clear of it.
     local size = math.floor(Clamp(L.textSize, 8, 13))
-    local bs = Clamp(L.mapW * 0.008, 7, 11)
     local bsize = math.max(size - 2, 8)
-    for _, bt in ipairs(w.buttons) do
-        local x, y = (bt.b.u - cu) * k, (bt.b.v - cv) * k
-        local on = ButtonKindOn(bt.b.kind) and math.abs(x) < halfW and math.abs(y) < halfH and near(bt.layers)
-        if on then
-            bt.slot:SetSize({ X = bs, Y = bs })
-            bt.slot:SetPosition({ X = x, Y = y })
+    Legend.Refresh(w.legend, halfW, halfH, bsize)
+    local taken = {}   -- screen boxes already used by a button name: { x1, y1, x2, y2 }
+    if State.legend and w.legend.boxW then
+        taken[1] = { -halfW, halfH - 6 - w.legend.boxH, -halfW + 6 + w.legend.boxW, halfH }
+    end
+    local function free(x1, y1, x2, y2)
+        for _, t in ipairs(taken) do
+            if x1 < t[3] and x2 > t[1] and y1 < t[4] and y2 > t[2] then return false end
         end
-        Show(bt.img, on)
-        local label = on and (bt.b.kind == "weather" or span <= (Config.WorldMapButtonLabelSpan or 9000))
-            and math.abs(x) < halfW - 80
-        if label then
-            if bt.size ~= bsize then
-                StyleText(bt.tb, bsize, false, BUTTON_COLOR[bt.b.kind] or Style.Lit)
-                bt.size = bsize
+        return true
+    end
+
+    -- Buttons in revealed levels. Zoomed in, each is named in full; zoomed out,
+    -- briefly (what a keypad needs). Weather buttons are named first, and a
+    -- name that would overlap one already drawn is left out.
+    local bs = Clamp(L.mapW * 0.008, 7, 11)
+    local full = span <= (Config.WorldMapButtonLabelSpan or 9000)
+    local textH = bsize * PT * LINE_H
+    for pass = 1, 2 do
+        for _, bt in ipairs(w.buttons) do
+            if (bt.b.kind == "weather") == (pass == 1) then
+                local x, y = (bt.b.u - cu) * k, (bt.b.v - cv) * k
+                local on = ButtonKindOn(bt.b.kind) and math.abs(x) < halfW and math.abs(y) < halfH
+                    and near(bt.layers)
+                if on then
+                    bt.slot:SetSize({ X = bs, Y = bs })
+                    bt.slot:SetPosition({ X = x, Y = y })
+                end
+                Show(bt.img, on)
+                local text = ButtonLabel(bt.b, not full)
+                local tw = utf8.len(text) * bsize * PT * GLYPH_W
+                local y1, y2 = y - textH / 2, y + textH / 2
+                local left   -- nil: no room for the name; else which side of the marker
+                if on then
+                    if x + bs + tw < halfW and free(x + bs, y1, x + bs + tw, y2) then left = false
+                    elseif x - bs - tw > -halfW and free(x - bs - tw, y1, x - bs, y2) then left = true end
+                end
+                local label = left ~= nil
+                if label then
+                    local x1 = left and x - bs - tw or x + bs
+                    taken[#taken + 1] = { x1, y1, x1 + tw, y2 }
+                    if bt.text ~= text then SetText(bt.tb, text); bt.text = text end
+                    if bt.size ~= bsize then
+                        StyleText(bt.tb, bsize, false, BUTTON_COLOR[bt.b.kind] or Style.Lit)
+                        bt.size = bsize
+                    end
+                    if bt.left ~= left then
+                        bt.tslot:SetAlignment({ X = left and 1 or 0, Y = 0.5 })
+                        bt.left = left
+                    end
+                    bt.tslot:SetPosition({ X = left and x - bs or x + bs, Y = y })
+                end
+                Show(bt.tb, label)
             end
-            bt.tslot:SetPosition({ X = x + bs, Y = y })
         end
-        Show(bt.tb, label)
     end
 
     -- Waypoints: a numbered diamond with its distance. Off-screen ones sit
@@ -1425,9 +1556,10 @@ local function RefreshWorld(ui, pawn)
     elseif #State.others > 0 and Config.RequirePager ~= "off" and not State.selfPager then
         state = state .. "  \u{2022}  equip a pager locator to see others"
     end
-    SetStatus(ui, state .. "\n" .. string.format("%s/%s zoom  arrows pan  %s centre  %s waypoint  %s close",
-        K(Config.Keys.ZoomIn), K(Config.Keys.ZoomOut), K(Config.Keys.Centre), K(Config.Keys.Waypoint),
-        K(Config.Keys.Toggle)))
+    local keys = string.format("%s/%s zoom  arrows pan  %s centre  %s waypoint",
+        K(Config.Keys.ZoomIn), K(Config.Keys.ZoomOut), K(Config.Keys.Centre), K(Config.Keys.Waypoint))
+    if Config.Keys.Legend then keys = keys .. string.format("  %s legend", K(Config.Keys.Legend)) end
+    SetStatus(ui, state .. "\n" .. keys .. string.format("  %s close", K(Config.Keys.Toggle)))
 end
 
 local WheelTick   -- mouse wheel on the map; defined with the actions below
@@ -1978,6 +2110,12 @@ local function Recentre()
     QueueRefresh()
 end
 
+local function ToggleLegend()
+    if not State.visible or not WorldOn() then return end
+    State.legend = not State.legend
+    QueueRefresh()
+end
+
 local function SaveWaypoints()
     local f, err = io.open(WaypointsPath, "w")
     if not f then
@@ -2113,6 +2251,7 @@ Bind(Config.Keys.Toggle, nil, function() SetVisible(not State.visible) end)
 Bind(Config.Keys.ZoomIn, nil, function() Zoom(-1) end)
 Bind(Config.Keys.ZoomOut, nil, function() Zoom(1) end)
 Bind(Config.Keys.Centre, nil, Recentre)
+if Config.Keys.Legend then Bind(Config.Keys.Legend, nil, ToggleLegend) end
 if Config.Keys.Nameplates then Bind(Config.Keys.Nameplates, nil, ToggleNameplates) end
 Bind(Config.Keys.Waypoint, nil, AddWaypoint)
 -- Del: the waypoint nearest the view centre; Ctrl+Del: all waypoints.

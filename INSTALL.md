@@ -68,13 +68,15 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 | `M` | show / hide the map |
 | `Page Up` / `Page Down` or mouse wheel | zoom |
 | arrow keys | pan (`Home` centres on you again) |
+| `L` | show / hide the colour legend |
 | `P` | add a waypoint where you stand (or at the view centre after panning) |
 | `Del` / `Ctrl+Del` | remove the nearest waypoint / all waypoints |
 | `F7` | other players' nameplates on / off |
 
 - **What the map shows:** areas you have walked through, and every sector whose paper map you have picked up.
 - **Your bed** shows with a bed icon and its distance. The mod remembers where it last saw it, so it shows from anywhere.
-- **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey).
+- **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey). Zoomed out, it shows just the item, such as "Hacker T3".
+- **Legend:** the box in the map's bottom-left corner says what each colour means. `L` hides or shows it.
 - **Settings:** the file `ue4ss/Mods/AbioticMap/Scripts/config.lua`. Each setting has a comment.
 
 ## Updating

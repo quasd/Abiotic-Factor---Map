@@ -7,6 +7,7 @@ Config.Keys = {
     ZoomIn         = "PAGE_UP",   -- while open: zoom in (also the mouse wheel)
     ZoomOut        = "PAGE_DOWN", -- while open: zoom out
     Centre         = "HOME",      -- while open: centre the map on you again after panning
+    Legend         = "L",         -- while open: show / hide the colour legend
     Waypoint       = "P",         -- while open: add a waypoint at the view centre (you, unless panned)
     RemoveWaypoint = "DEL",       -- while open: remove the waypoint nearest the view centre (Ctrl: all)
     Nameplates     = "F7",        -- show / hide other players' names above their heads
@@ -31,7 +32,8 @@ Config.MouseWheelZoom = true        -- wheel zooms the open map; your hotbar slo
 Config.WorldMapTram = true          -- draw tram tracks and stations near revealed areas
 Config.WorldMapButtons = true       -- mark weather stop, vehicle and cart recall buttons in revealed areas
 Config.WorldMapKeypads = true       -- mark keypads (clearance class and the Keypad Hacker that opens them) in revealed areas
-Config.WorldMapButtonLabelSpan = 9000  -- recall and keypad names show when the view is this narrow or less (weather names always)
+Config.WorldMapButtonLabelSpan = 9000  -- zoomed in this far (or more), recall and keypad names are shown in full; wider, briefly ("Hacker T3", "Vehicle")
+Config.WorldMapLegend = true        -- show the colour legend when the map opens (Keys.Legend toggles it)
 -- Your bed (respawn point) on the facility map, with its distance. Its last
 -- seen spot is remembered in bed.lua, so it shows from anywhere.
 Config.WorldMapBed = true
