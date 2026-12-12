@@ -128,13 +128,14 @@ local function NewWidgetObj(className)
     return w
 end
 
-local hostWidget
+local hostWidget, hostCount
 local currentPC   -- set when the test simulates a new world
 local WBL = MockObj("Default__WidgetBlueprintLibrary", {
     Create = function(_, owner, cls, owningPlayer)
         local want = currentPC or pc
         assert(owner == want and owningPlayer == want, "Create owner")
-        hostWidget = MockObj("W_TraderItem_Entry_Blank_C_0", { WidgetTree = MockObj("WidgetTree") })
+        hostCount = (hostCount or 0) + 1
+        hostWidget = MockObj("W_TraderItem_Entry_Blank_C_" .. hostCount .. "#", { WidgetTree = MockObj("WidgetTree") })
         return hostWidget
     end,
 })
@@ -251,6 +252,17 @@ local function visible(w)
     local c = lastCall(w.__name, "SetVisibility")
     return c and c.args[1] == 3
 end
+local Labels = dofile("mod/AbioticMap/Scripts/labels.lua")
+-- Estimated box of an auto-sized, centre-aligned label (as the mod estimates it).
+local function labelBox(l)
+    local p = assert(slotCall(l, "SetPosition"), "label has no position")
+    local size = lastCall(l.__name, "SetFont").args[1].Size
+    local w, h = Labels.Size(lastText(l), size)
+    return { p.X - w / 2, p.Y - h / 2, p.X + w / 2, p.Y + h / 2 }
+end
+local function boxesOverlap(a, b)
+    return math.min(a[3], b[3]) > math.max(a[1], b[1]) and math.min(a[4], b[4]) > math.max(a[2], b[2])
+end
 
 dofile(scripts .. "/main.lua")
 assert(binds["KEY_M"], "toggle bound")
@@ -313,7 +325,8 @@ local Config = package.loaded["config"]
 assert(Config and Config.RequirePager == "both", "pager rule defaults to both")
 local damLoc = function() return { X = -4000, Y = 7000, Z = 0 } end
 OtherPawn("Alice", function() return "Facility_Dam_Lower" end, damLoc, 0, { "trinket_friendfinder" }, {})
-OtherPawn("Bob", function() return "Facility_Dam_Lower" end, function() return { X = -3000, Y = 6000, Z = 0 } end, 90, {}, { "weapon_pipe" })
+World.bobLoc = { X = -3000, Y = 6000, Z = 0 }
+OtherPawn("Bob", function() return "Facility_Dam_Lower" end, function() return World.bobLoc end, 90, {}, { "weapon_pipe" })
 OtherPawn("Carol", function() return "Facility_Office2" end, function() return { X = 0, Y = 0, Z = 0 } end, 0, {}, { "Watch_EmployeeLocator" })
 local function shownNames()
     local names = {}
@@ -344,6 +357,22 @@ World.selfEquip = {}
 Config.RequirePager = "off"
 frames(15)
 assert(shownNames() == "Alice,Bob", "off: everyone in the sector, got " .. shownNames())
+-- Bob steps right next to Alice: the two names must not overlap each other or the markers.
+World.bobLoc = { X = -4010, Y = 7005, Z = 0 }
+frames(15)
+do
+    local m1, l1 = playerWidgets(1)
+    local m2, l2 = playerWidgets(2)
+    assert(visible(l1) and visible(l2), "both labels shown")
+    local b1, b2 = labelBox(l1), labelBox(l2)
+    assert(not boxesOverlap(b1, b2), "map labels overlap")
+    for _, m in ipairs({ m1, m2 }) do
+        local p, sz = slotCall(m, "SetPosition"), slotCall(m, "SetSize")
+        local mb = { p.X - sz.X / 2, p.Y - sz.Y / 2, p.X + sz.X / 2, p.Y + sz.Y / 2 }
+        assert(not boxesOverlap(b1, mb) and not boxesOverlap(b2, mb), "label covers a marker")
+    end
+end
+World.bobLoc = { X = -3000, Y = 6000, Z = 0 }
 Config.RequirePager = "both"
 World.selfEquip = { "trinket_friendfinder" }
 frames(15)
@@ -564,6 +593,87 @@ for _, w in ipairs(created) do
     assert(not v or v.args[1] == 1 or v.args[1] == 3, "only Collapsed / HitTestInvisible used")
 end
 press("KEY_M")
+
+-- Nameplates (map closed). Camera 500 cm behind Alice, looking along +X.
+do
+    local camState = { loc = { X = -4500, Y = 7000, Z = 100 }, rot = { Pitch = 0, Yaw = 0, Roll = 0 }, fov = 90 }
+    rawset(currentPC, "PlayerCameraManager", MockObj("PlayerCameraManager", {
+        GetCameraLocation = function() return camState.loc end,
+        GetCameraRotation = function() return camState.rot end,
+        GetFOVAngle = function() return camState.fov end,
+    }))
+    World.wall = false
+    known["/Script/Engine.Default__KismetSystemLibrary"].LineTraceSingle =
+        function(_, ctx, from, to, channel, complex, ignore, dbg, hit, ignoreSelf)
+            assert(ctx == pawn and ignoreSelf == true and type(hit) == "table", "trace args")
+            if not World.wall then return false end
+            hit.Distance = 100
+            return true
+        end
+    World.viewport = { X = 1920, Y = 1080, scale = 1 }
+    local mapHost = hostWidget
+    frames(20)
+    local plateHost = hostWidget
+    assert(plateHost ~= mapHost, "nameplate widget is separate from the map")
+    assert(lastCall(plateHost.__name, "AddToViewport"), "nameplates added to viewport")
+    local plates = {}
+    for i = #created - 7, #created do plates[#plates + 1] = created[i] end
+    local function shownPlates()
+        local n = {}
+        for _, l in ipairs(plates) do if visible(l) then n[#n + 1] = lastText(l) end end
+        table.sort(n)
+        return table.concat(n, ",")
+    end
+    local function plateVisible() local c = lastCall(plateHost.__name, "SetVisibility"); return c and c.args[1] == 3 end
+    assert(plateVisible() and shownPlates() == "Alice", "pager rule: only Alice, got " .. shownPlates())
+    local alice = plates[1]
+    local p = slotCall(alice, "SetPosition")
+    -- head at z = 0 + 88 + 25 = 113, 13 above the camera, 500 ahead: 13/500*960 px above centre
+    local headY = -13 / 500 * 960
+    local b = labelBox(alice)
+    assert(math.abs(p.X) < 1e-6 and b[4] <= headY + 1e-6 and b[4] > headY - 10, "plate sits just above the head")
+    local op = lastCall(alice.__name, "SetRenderOpacity").args[1]
+    assert(op > 0.95, "close player fully opaque: " .. op)
+    -- Behind a wall: fades out
+    World.wall = true
+    frames(20)
+    assert(not plateVisible() or shownPlates() == "", "occluded plate hidden")
+    World.wall = false
+    frames(20)
+    assert(plateVisible() and shownPlates() == "Alice", "visible again")
+    -- Camera turned around: hidden at once
+    camState.rot = { Pitch = 0, Yaw = 180, Roll = 0 }
+    frame()
+    assert(not plateVisible(), "behind the camera")
+    camState.rot = { Pitch = 0, Yaw = 0, Roll = 0 }
+    -- Far away: faded with distance, then gone
+    camState.loc = { X = -4000 - 4250, Y = 7000, Z = 113 }
+    frames(20)
+    op = lastCall(alice.__name, "SetRenderOpacity").args[1]
+    assert(plateVisible() and math.abs(op - 0.5) < 0.05, "half faded at 42.5 m: " .. op)
+    camState.loc = { X = -4000 - 7000, Y = 7000, Z = 113 }
+    frames(20)
+    assert(not plateVisible(), "too far")
+    -- Ignore the pager: Bob too; Bob stands next to Alice: names stacked, not overlapping
+    camState.loc = { X = -4500, Y = 7000, Z = 100 }
+    Config.NameplatesIgnorePager = true
+    World.bobLoc = { X = -4000, Y = 7010, Z = 0 }
+    frames(20)
+    assert(shownPlates() == "Alice,Bob", "ignore pager: " .. shownPlates())
+    local ba, bb = labelBox(plates[1]), labelBox(plates[2])
+    assert(not boxesOverlap(ba, bb), "nameplates overlap")
+    Config.NameplatesIgnorePager = false
+    -- Opening the map hides them; closing brings them back
+    press("KEY_M"); frame()
+    assert(not plateVisible(), "hidden under the map")
+    press("KEY_M"); frames(3)
+    assert(plateVisible(), "back after closing the map")
+    -- F7 toggles
+    press("KEY_F7"); frames(3)
+    assert(not plateVisible(), "toggled off")
+    press("KEY_F7"); frames(3)
+    assert(plateVisible(), "toggled on")
+end
 
 -- No refresh errors were logged
 for _, s in ipairs(printed) do

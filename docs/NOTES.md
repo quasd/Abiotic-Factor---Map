@@ -52,6 +52,15 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_arrow_left` (the marker; it
 - Other characters come from `FindAllOf("Abiotic_PlayerCharacter_C")`, minus the local pawn, polled every 15 refreshes. Each one's sector uses the same floor/level detection as the local player. Position comes from `K2_GetActorLocation`, heading from `K2_GetActorRotation().Yaw`, and name from `PlayerState:GetPlayerName()`. A player is drawn only in the sector being shown, with the same calibration.
 - Pager check: the mod reads `CharacterEquipSlotInventory`, `CharacterHotbarInventory` and `CharacterInventory` (`Abiotic_InventoryComponent_C.CurrentInventory`, slot field `ItemDataTable.RowName`) and compares row names case-insensitively with `Config.PagerItems`.
 - Not tested in game: whether a client can read other players' inventories. If they are not replicated, `"both"` hides everyone; the `Ctrl+F9` log shows `inv readable=false` in that case, and `"self"` is the fallback.
+- Map labels: each name's box is estimated from the font metrics (`labels.lua`), and its font is shrunk to fit 22% of the map width. Labels are then placed greedily: each one tries 14 spots around its arrow (below, above, beside, diagonals, one line further), and the spot with the least overlap with earlier labels, all arrows and the area outside the map wins. Ties go to the earlier spot in that list.
+- Nameplates use a second host widget (Z order 5, below the map's 60), created only when a nameplate is first visible and collapsed while the map is open. The loop runs at 30 Hz while the map is closed. With no other players it only rescans players every 15 ticks.
+  - Head position: actor location plus capsule half height plus 25 cm.
+  - Projection: `PlayerController:ProjectWorldLocationToScreen(loc, out, false)`. UE4SS fills the struct out param into the `out` table. If that returns no screen position, the mod falls back to its own projection, using `PlayerCameraManager` location, rotation and FOV with the horizontal FOV kept. Which method is used is logged once. Pixels are divided by the viewport DPI scale to get Slate units.
+  - Behind the camera (depth ≤ 1 cm) or more than 10% off-screen: hidden at once.
+  - Occlusion: `KismetSystemLibrary:LineTraceSingle` from the camera to the head on the Visibility channel, ignoring the local pawn. It runs per player every 5 ticks, staggered between players. A hit counts as a wall unless it is the target itself (`HitObjectHandle.ReferenceObject`, UE 5.4) or lies within 60 cm of the head. If the trace call fails, the test is switched off and the failure logged.
+  - Opacity eases towards fade × visible. Fade is 1 up to `NameplateFadeStart` and falls linearly to 0 at `NameplateMaxDistance`. Font size shrinks to 65% with distance.
+  - Overlaps: names are placed nearest first, each stacking one line higher if the spot above its head is taken.
+- Not tested in game: the out-param form of `ProjectWorldLocationToScreen`, and whether held items or the other player's attachments make the wall test report false walls. `F7` hides nameplates if they misbehave.
 
 ## Overview
 
@@ -113,9 +122,12 @@ Do these after `./install.sh` and setting the launch option:
 2. Load a world and press `Ctrl+F9`. The log shows the pawn, location, floor/level, detected row, progression component and the `CurrentMaps` contents. **Send this log section back.**
 3. Press `M`. The log shows `overlay created`, and the overlay shows "You have not found the map of this sector yet" (fog) or the sector map, with the title and status text.
 4. Pick up a paper map. The overlay reveals that sector within about half a second.
-5. Calibrate each sector you can reach (README → Calibration), and check that the arrow follows you and turns with the camera.
+5. Check that the arrow sits where you stand on each found map (automatic calibration). Record one F8 point where it is off, and calibrate The Residences (README → Calibration).
 6. `Page Up`/`Page Down` cycles only through maps you have found. `Home` returns to the current sector.
 7. Join a multiplayer game as a client and repeat steps 3–5.
+   - With a Friend Finder or Employee Locator on both players, the other player's name appears next to their arrow and above their head. The log says which projection method is in use.
+   - The nameplate fades with distance, disappears when you turn away, and fades when a wall is in between.
+   - `F7` toggles nameplates.
 8. Send back `…/ue4ss/Mods/AbioticMap/calibration_user.lua` and any `[AbioticMap]` errors from the log.
 
 ## Crash at the main menu: UE4SS LoadMap hook (fixed)

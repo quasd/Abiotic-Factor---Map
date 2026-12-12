@@ -59,6 +59,7 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | `Home` | map open | go back to the map of the sector you are in |
 | `O` | map open | overview of all calibrated sectors at their real positions / back to one sector |
 | `F8` | map open | calibration mode on / off |
+| `F7` | any time | other players' nameplates on / off |
 | arrows (Shift = 1 px, Ctrl = 40 px, plain = 8 px) | calibration | move the yellow cursor |
 | `Enter` | calibration | record "I am standing at the cursor" |
 | `Del` | calibration | delete this map's points |
@@ -70,7 +71,9 @@ Press `O` while the map is open to see every calibrated sector at its real place
 
 ## Other players
 
-In multiplayer, other players in the sector you are viewing show up as green arrows with their name. This only works once that sector is calibrated. By default (`Config.RequirePager = "both"`), you and the other player must both carry a pager item. The game has no item called "pager" (all GATE staff carry one in the story). Two items detect pagers, and they count as the pager: the Friend Finder trinket (`trinket_friendfinder`) and the Employee Locator watch (`watch_employeelocator`). The item can be in your equipment, hotbar or inventory. Use `"self"` to only require your own, or `"off"` to always show players. You can change the item list in `Config.PagerItems`. `Ctrl+F9` logs each player's sector and pager status.
+In multiplayer, other players in the sector you are viewing show up as green arrows with their name next to them. Names are shrunk to fit and placed so that they don't cover each other or any arrow. This only works once that sector is calibrated. By default (`Config.RequirePager = "both"`), you and the other player must both carry a pager item. The game has no item called "pager" (all GATE staff carry one in the story). Two items detect pagers, and they count as the pager: the Friend Finder trinket (`trinket_friendfinder`) and the Employee Locator watch (`watch_employeelocator`). The item can be in your equipment, hotbar or inventory. Use `"self"` to only require your own, or `"off"` to always show players. You can change the item list in `Config.PagerItems`. `Ctrl+F9` logs each player's sector and pager status.
+
+**Nameplates.** While the map is closed, each other player's name floats above their head in the 3D view. Names fade with distance (fully visible up to 25 m, gone at 60 m). They disappear when the player is behind you, and fade out when a wall is in between. Names of players standing together stack instead of overlapping. They follow the same pager rule as the map arrows; set `Config.NameplatesIgnorePager = true` to always show them. `F7` turns them on and off; `Config.ShowNameplates = false` starts with them off. Distances, size, colour and the wall test (`Config.NameplateOcclusion`) can be changed in `config.lua`.
 
 Keys, size, opacity and colours can be changed in `mod/AbioticMap/Scripts/config.lua`. Run `--mod-only` afterwards. If `M` clashes with a game binding, change `Config.Keys.Toggle`.
 

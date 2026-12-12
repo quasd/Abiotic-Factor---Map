@@ -8,6 +8,7 @@ Config.Keys = {
     PrevMap     = "PAGE_UP",  -- while open: browse to the previous found map
     FollowMe    = "HOME",     -- while open: jump back to the sector you are in
     Overview    = "O",        -- while open: all calibrated sectors at their world positions
+    Nameplates  = "F7",       -- show / hide other players' names above their heads
     Calibrate   = "F8",       -- while open: toggle calibration mode
     Record      = "RETURN",   -- calibration: record "I am standing here" point
     ClearPoints = "DEL",      -- calibration: delete this map's recorded points
@@ -43,6 +44,19 @@ Config.RequirePager = "both"
 Config.PagerItems = { "trinket_friendfinder", "watch_employeelocator" }
 -- Inventories searched for a pager item (properties of Abiotic_PlayerCharacter_C).
 Config.PagerInventories = { "CharacterEquipSlotInventory", "CharacterHotbarInventory", "CharacterInventory" }
+
+-- Nameplates: other players' names above their heads in the 3D view (drawn
+-- in the overlay, hidden while the map is open). F7 toggles them in game.
+Config.ShowNameplates = true
+-- false = same pager rule as the map markers (Config.RequirePager);
+-- true = always show nameplates, pager or not.
+Config.NameplatesIgnorePager = false
+Config.NameplateColor = { R = 0.85, G = 1.0, B = 0.9, A = 1.0 }
+Config.NameplateScale = 1.0          -- font size multiplier
+Config.NameplateFadeStart = 2500     -- full opacity up to this distance (cm)
+Config.NameplateMaxDistance = 6000   -- invisible from this distance on (cm)
+-- Hide names of players behind walls (one line trace per player, a few times per second).
+Config.NameplateOcclusion = true
 
 -- How often the marker is refreshed while the map is open (milliseconds).
 Config.UpdateIntervalMs = 33

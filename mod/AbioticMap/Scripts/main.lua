@@ -9,6 +9,7 @@
 
 local Config = require("config")
 local Calib = require("calib")
+local Labels = require("labels")
 
 local TAG = "[AbioticMap] "
 local function Log(fmt, ...)
@@ -131,6 +132,16 @@ local State = {
     pc = nil,
     others = {}, otherRows = {}, selfPager = false,
     overview = false,       -- all calibrated sectors in world position
+}
+
+-- Nameplates over other players' heads (a second, separate overlay widget).
+local Plates = {
+    on = Config.ShowNameplates ~= false,
+    widget = nil, ui = nil, hidden = false,
+    tick = 0, queued = false,
+    info = {},              -- per pawn address: alpha, occluded
+    engine = nil,           -- ProjectWorldLocationToScreen usable? (nil = untested)
+    traceOk = true,
 }
 
 local function GetLocalPC()
@@ -336,7 +347,11 @@ local function UpdateOthers(localPawn)
             if Valid(p) and not SameObject(p, localPawn) and not p:GetFullName():find("Default__", 1, true) then
                 local addr = p:GetAddress()
                 rows[addr] = SectorOfPawn(p, prev[addr])
-                others[#others + 1] = { pawn = p, row = rows[addr], name = PlayerName(p), pager = HasPager(p) }
+                local half = 88
+                pcall(function() half = p.CapsuleComponent:GetScaledCapsuleHalfHeight() end)
+                if type(half) ~= "number" or half <= 0 then half = 88 end
+                others[#others + 1] = { pawn = p, row = rows[addr], name = PlayerName(p), pager = HasPager(p),
+                                        headZ = half + 25 }
             end
         end
     end
@@ -398,8 +413,9 @@ end
 
 local function Clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
 
--- Viewport size in Slate units (pixels / DPI scale). Falls back to 1080p.
-local function ViewportSlateSize(pc)
+-- Viewport size in pixels and the DPI scale (pixels per Slate unit).
+-- Falls back to 1080p at scale 1.
+local function ViewportInfo(pc)
     local WLL = Find("/Script/UMG.Default__WidgetLayoutLibrary")
     local w, h, scale
     if WLL and pc then
@@ -409,8 +425,14 @@ local function ViewportSlateSize(pc)
         end)
         pcall(function() scale = WLL:GetViewportScale(pc) end)
     end
-    if type(w) ~= "number" or type(h) ~= "number" or w < 64 or h < 64 then return 1920, 1080 end
+    if type(w) ~= "number" or type(h) ~= "number" or w < 64 or h < 64 then w, h, scale = 1920, 1080, 1 end
     if type(scale) ~= "number" or scale <= 0.05 then scale = 1 end
+    return w, h, scale
+end
+
+-- Viewport size in Slate units (pixels / DPI scale).
+local function ViewportSlateSize(pc)
+    local w, h, scale = ViewportInfo(pc)
     return w / scale, h / scale
 end
 
@@ -529,8 +551,10 @@ local function ApplyLayout(ui, L)
     for _, pl in ipairs(ui.players) do
         pl.slot:SetSize({ X = L.marker * 0.85, Y = L.marker * 0.85 })
         pl.labelSlot:SetAutoSize(true)
-        StyleText(pl.label, L.textSize, true, Config.OtherPlayerColor)
+        pl.size = nil   -- restyled by the next DrawPlayer
     end
+    L.labelSize = math.floor(Clamp(L.textSize * 0.9, 7, 12))
+    L.labelMaxW = L.mapW * 0.22
     SetBox(ui.statusSlot, L.statusW, L.statusH, 0, L.footerY)
     SetWrap(ui.status, L.statusW)
     ui.statusText, ui.statusSize = nil, nil   -- restyle on the next SetStatus
@@ -552,7 +576,8 @@ end
 local MAX_DOTS = 8
 local MAX_PLAYERS = 8
 
-local function BuildOverlay()
+-- An instance of the host widget with its root replaced by an empty canvas.
+local function CreateHost()
     local pc = GetLocalPC()
     if not pc then return nil, "no local PlayerController yet" end
     local hostClass = FindOrLoad(Config.HostWidget)
@@ -564,10 +589,17 @@ local function BuildOverlay()
     if not Valid(widget) then return nil, "WidgetBlueprintLibrary:Create failed" end
     local tree = widget.WidgetTree
     if not Valid(tree) then return nil, "host widget has no WidgetTree" end
+    local root = NewWidget("/Script/UMG.CanvasPanel", tree)
+    tree.RootWidget = root
+    return widget, tree, root
+end
+
+local function BuildOverlay()
+    local widget, tree, root = CreateHost()
+    if not widget then return nil, tree end
 
     local ui = {}
-    ui.root = NewWidget("/Script/UMG.CanvasPanel", tree)
-    tree.RootWidget = ui.root
+    ui.root = root
 
     -- Dim the game behind the map.
     ui.bg = NewWidget("/Script/UMG.Image", tree)
@@ -627,7 +659,7 @@ local function BuildOverlay()
         m:SetColorAndOpacity(Config.OtherPlayerColor)
         local label = NewWidget("/Script/UMG.TextBlock", tree)
         ui.players[i] = { marker = m, slot = Place(ui.root, m, 7), label = label,
-                          labelSlot = Place(ui.root, label, 7, 0.5, 0.0) }
+                          labelSlot = Place(ui.root, label, 7) }
         Show(m, false); Show(label, false)
     end
 
@@ -750,19 +782,43 @@ local function UpdateDots(ui, row)
 end
 
 -- Draw other player i at slot offset x,y with an on-screen heading (degrees).
+-- The name label is placed afterwards by ShowPlayers, once all markers are known.
 local function DrawPlayer(ui, i, o, x, y, heading)
     local pl = ui.players[i]
     local L = State.layout
     pl.slot:SetPosition({ X = x, Y = y })
     pl.marker:SetRenderTransformAngle(heading - 180)   -- arrow texture points left
-    pl.labelSlot:SetPosition({ X = x, Y = y + (L and L.marker or 20) * 0.5 })
+    pl.x, pl.y = x, y
+    local size = L and Labels.FitSize(o.name, L.labelMaxW, L.labelSize, 7) or 10
+    if pl.size ~= size then
+        pl.size = size
+        StyleText(pl.label, size, true, Config.OtherPlayerColor)
+    end
     if pl.name ~= o.name then pl.name = o.name; SetText(pl.label, o.name) end
+    pl.w, pl.h = Labels.Size(o.name, size)
 end
 
-local function ShowPlayers(ui, n)
+-- Show the first n player markers and place their names next to them so that
+-- no label covers another label or any marker, keeping labels on the map.
+-- selfX/selfY: the local player's marker (an obstacle) or nil.
+local function ShowPlayers(ui, n, selfX, selfY)
     for i, pl in ipairs(ui.players) do
         Show(pl.marker, i <= n)
         Show(pl.label, i <= n)
+    end
+    local L = State.layout
+    if n == 0 or not L then return end
+    local ms = L.marker * 0.85
+    local obstacles, items = {}, {}
+    if selfX then obstacles[1] = Labels.Box(selfX, selfY, L.marker) end
+    for i = 1, n do
+        local pl = ui.players[i]
+        obstacles[#obstacles + 1] = Labels.Box(pl.x, pl.y, ms)
+        items[i] = { x = pl.x, y = pl.y, w = pl.w, h = pl.h, r = ms / 2 }
+    end
+    local bounds = { -L.mapW / 2, L.mapY - L.mapH / 2, L.mapW / 2, L.mapY + L.mapH / 2 }
+    for i, p in ipairs(Labels.Place(items, { obstacles = obstacles, bounds = bounds })) do
+        ui.players[i].labelSlot:SetPosition({ X = p.x, Y = p.y })
     end
 end
 
@@ -881,6 +937,8 @@ local function ResetWorldState()
     State.layout = nil
     TexCache = {}
     State.others, State.otherRows, State.selfPager = {}, {}, false
+    if Valid(Plates.widget) then pcall(function() Plates.widget:RemoveFromParent() end) end
+    Plates.widget, Plates.ui, Plates.hidden, Plates.info = nil, nil, false, {}
 end
 
 local function RefreshOverview(ui, pawn)
@@ -904,10 +962,12 @@ local function RefreshOverview(ui, pawn)
     local G = State.overviewGeo
 
     local markerShown, shownPlayers = false, 0
+    State.selfX, State.selfY = nil, nil
     if G then
         local loc = pawn:K2_GetActorLocation()
         local x, y, inside = OverviewPos(G, loc.X, loc.Y)
         ui.markerSlot:SetPosition({ X = x, Y = y })
+        State.selfX, State.selfY = x, y
         ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(G.ref, ControlYaw()) - 180)
         ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
         markerShown = true
@@ -924,7 +984,7 @@ local function RefreshOverview(ui, pawn)
         end
     end
     Show(ui.marker, markerShown)
-    ShowPlayers(ui, shownPlayers)
+    ShowPlayers(ui, shownPlayers, State.selfX, State.selfY)
 
     local state = string.format("%d of %d maps found", #OwnedRows(), #MapOrder)
     if G and G.missing > 0 then
@@ -983,6 +1043,7 @@ local function Refresh()
     local t = row and Transforms[row] or nil
 
     local markerShown = false
+    State.selfX, State.selfY = nil, nil
     if revealed and t then
         local loc = pawn:K2_GetActorLocation()
         local u, v = Calib.WorldToTex(t, loc.X, loc.Y)
@@ -992,6 +1053,7 @@ local function Refresh()
             local cv = math.max(0, math.min(Config.TextureSize.Y, v))
             local x, y = TexToSlot(cu, cv)
             ui.markerSlot:SetPosition({ X = x, Y = y })
+            State.selfX, State.selfY = x, y
             -- The arrow texture points left (180 deg on screen).
             ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(t, ControlYaw()) - 180)
             ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
@@ -1016,7 +1078,7 @@ local function Refresh()
             end
         end
     end
-    ShowPlayers(ui, shownPlayers)
+    ShowPlayers(ui, shownPlayers, State.selfX, State.selfY)
 
     local calibOn = State.calibrating and revealed
     Show(ui.cursorH, calibOn)
@@ -1070,6 +1132,223 @@ local function Refresh()
     SetStatus(ui, status)
 end
 
+------------------------------------------------------------------------------
+-- Nameplates: other players' names above their heads in the 3D view
+------------------------------------------------------------------------------
+-- Drawn in a second overlay widget while the map is closed. Each head is
+-- projected to the screen with PlayerController.ProjectWorldLocationToScreen
+-- (camera maths as a fallback); names behind the camera are hidden, names
+-- behind walls fade out (one Visibility line trace per player, a few times a
+-- second), and every name fades with distance. Same pager rule as the map
+-- markers unless Config.NameplatesIgnorePager.
+local function PlateVisible(o)
+    if Config.NameplatesIgnorePager then return true end
+    return OtherVisible(o)
+end
+
+local function HidePlates()
+    if Valid(Plates.widget) and not Plates.hidden then
+        pcall(function() Plates.widget:SetVisibility(VIS_COLLAPSED) end)
+        Plates.hidden = true
+    end
+end
+
+local function EnsurePlates()
+    if Valid(Plates.widget) and Plates.ui then return true end
+    Plates.widget, Plates.ui, Plates.hidden = nil, nil, false
+    local ok, widget, tree, root = pcall(CreateHost)
+    if not ok or not widget then
+        if not Plates.buildLogged then
+            Plates.buildLogged = true
+            Log("nameplates not built: %s", tostring(ok and tree or widget))
+        end
+        return false
+    end
+    local ui = { root = root, labels = {} }
+    for i = 1, MAX_PLAYERS do
+        local tb = NewWidget("/Script/UMG.TextBlock", tree)
+        local slot = Place(root, tb, 1)
+        slot:SetAutoSize(true)
+        Show(tb, false)
+        ui.labels[i] = { w = tb, slot = slot }
+    end
+    widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
+    widget:AddToViewport(Config.NameplateZOrder or 5)
+    Plates.widget, Plates.ui = widget, ui
+    Log("nameplates created")
+    return true
+end
+
+local function CameraView(pc)
+    local cam = pc.PlayerCameraManager
+    if not Valid(cam) then return nil end
+    local ok, view = pcall(function()
+        local l, r = cam:GetCameraLocation(), cam:GetCameraRotation()
+        return { x = l.X, y = l.Y, z = l.Z, pitch = r.Pitch, yaw = r.Yaw, fov = cam:GetFOVAngle() }
+    end)
+    if not ok or type(view.fov) ~= "number" or view.fov < 5 or view.fov > 170 then return nil end
+    return view
+end
+
+-- World point -> viewport pixels, or nil when it is behind the camera.
+local function ProjectToScreen(pc, cam, p, pxW, pxH)
+    local mx, my = Labels.Project(cam, p, pxW, pxH)
+    if not mx then return nil end
+    if Plates.engine ~= false then
+        local out = {}
+        local ok, res = pcall(function()
+            return pc:ProjectWorldLocationToScreen({ X = p.x, Y = p.y, Z = p.z }, out, false)
+        end)
+        if ok and type(out.X) == "number" and type(out.Y) == "number" then
+            if Plates.engine == nil then
+                Plates.engine = true
+                Log("nameplates: projecting with ProjectWorldLocationToScreen")
+            end
+            if res == false then return nil end
+            return out.X, out.Y
+        end
+        if Plates.engine == nil then
+            Plates.engine = false
+            Log("nameplates: ProjectWorldLocationToScreen unusable (%s), using camera maths",
+                ok and "no screen position returned" or tostring(res))
+        end
+    end
+    return mx, my
+end
+
+local NO_COLOR = { R = 0, G = 0, B = 0, A = 0 }
+local KSL
+-- Is something between the camera and the other player's head?
+local function Occluded(pawn, target, cam, head, dist)
+    if not Valid(KSL) then KSL = Find("/Script/Engine.Default__KismetSystemLibrary") end
+    if not KSL then return false end
+    local hit = {}
+    local ok, res = pcall(function()
+        return KSL:LineTraceSingle(pawn, { X = cam.x, Y = cam.y, Z = cam.z }, { X = head.x, Y = head.y, Z = head.z },
+            0, false, {}, 0, hit, true, NO_COLOR, NO_COLOR, 0.0)
+    end)
+    if not ok then
+        Plates.traceOk = false
+        Log("nameplates: line trace failed, occlusion test off: %s", tostring(res))
+        return false
+    end
+    if not res then return false end
+    -- The trace hit the player itself (capsule, mesh) or something at the head: visible.
+    local actor
+    pcall(function() actor = hit.HitObjectHandle.ReferenceObject:Get() end)
+    if actor and SameObject(actor, target) then return false end
+    local d
+    pcall(function() d = hit.Distance end)
+    if type(d) == "number" and d >= dist - 60 then return false end
+    return true
+end
+
+local function RefreshPlates()
+    Plates.queued = false
+    if not Plates.on or State.visible then HidePlates() return end
+    Plates.tick = Plates.tick + 1
+    -- Re-find the controller only now and then; GetLocalPC scans all controllers.
+    local pc = State.pc
+    if not Valid(pc) then pc = (Plates.tick % 15 == 1) and GetLocalPC() or nil end
+    if State.worldChanged then
+        State.worldChanged = false
+        ResetWorldState()
+    end
+    if not pc then HidePlates() return end
+    local pawn = pc.Pawn
+    if not Valid(pawn) then HidePlates() return end
+    if Plates.tick % 15 == 1 then UpdateOthers(pawn) end
+
+    local cam, pxW, pxH, scale
+    local list = {}
+    for i, o in ipairs(State.others) do
+        if Valid(o.pawn) and PlateVisible(o) then
+            cam = cam or CameraView(pc)
+            if not cam then break end
+            local addr = o.pawn:GetAddress()
+            local info = Plates.info[addr] or {}
+            Plates.info[addr] = info
+            local loc = o.pawn:K2_GetActorLocation()
+            local head = { x = loc.X, y = loc.Y, z = loc.Z + (o.headZ or 113) }
+            local dist = math.sqrt((head.x - cam.x) ^ 2 + (head.y - cam.y) ^ 2 + (head.z - cam.z) ^ 2)
+            local fade = Labels.Fade(dist, Config.NameplateFadeStart or 2500, Config.NameplateMaxDistance or 6000)
+            local sx, sy
+            if fade > 0 then
+                if not pxW then pxW, pxH, scale = ViewportInfo(pc) end
+                sx, sy = ProjectToScreen(pc, cam, head, pxW, pxH)
+                if sx and (sx < -pxW * 0.1 or sx > pxW * 1.1 or sy < -pxH * 0.1 or sy > pxH * 1.1) then sx = nil end
+                if sx then
+                    sx, sy = (sx - pxW / 2) / scale, (sy - pxH / 2) / scale
+                    if Config.NameplateOcclusion and Plates.traceOk
+                        and (info.occluded == nil or (Plates.tick + i) % 5 == 0) then
+                        info.occluded = Occluded(pawn, o.pawn, cam, head, dist)
+                    end
+                    info.vw, info.vh = pxW / scale, pxH / scale
+                end
+            end
+            if not sx then
+                info.alpha = 0                       -- behind the camera / off screen / too far
+            else
+                local target = info.occluded and 0 or fade
+                local a = info.alpha or 0
+                a = a + (target - a) * 0.3
+                if math.abs(a - target) < 0.02 then a = target end
+                info.alpha = a
+                if a > 0.01 then
+                    list[#list + 1] = { o = o, x = sx, y = sy, dist = dist, alpha = a, vw = info.vw, vh = info.vh }
+                end
+            end
+        end
+    end
+
+    if #list == 0 then HidePlates() return end
+    if not EnsurePlates() then return end
+    if Plates.hidden then
+        Plates.hidden = false
+        Plates.widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
+    end
+    table.sort(list, function(a, b) return a.dist < b.dist end)   -- nearest gets the best spot
+    local vw, vh = list[1].vw, list[1].vh
+    local base = Clamp(math.min(vw, vh) * 0.016, 9, 18) * (Config.NameplateScale or 1)
+    local maxD = Config.NameplateMaxDistance or 6000
+    local items = {}
+    for i = 1, math.min(#list, MAX_PLAYERS) do
+        local e = list[i]
+        e.size = math.floor(base * Clamp(1 - 0.35 * e.dist / maxD, 0.65, 1) + 0.5)
+        e.w, e.h = Labels.Size(e.o.name, e.size)
+        items[i] = { x = e.x, y = e.y, w = e.w, h = e.h, r = 2, cands = Labels.ABOVE }
+    end
+    local placed = Labels.Place(items, { bounds = { -vw / 2, -vh / 2, vw / 2, vh / 2 } })
+    for i, lb in ipairs(Plates.ui.labels) do
+        local e = list[i]
+        if e and i <= #items then
+            if lb.size ~= e.size then
+                lb.size = e.size
+                StyleText(lb.w, e.size, true, Config.NameplateColor or Config.OtherPlayerColor)
+            end
+            if lb.name ~= e.o.name then lb.name = e.o.name; SetText(lb.w, e.o.name) end
+            lb.slot:SetPosition({ X = placed[i].x, Y = placed[i].y })
+            lb.w:SetRenderOpacity(e.alpha)
+            if not lb.shown then lb.shown = true; Show(lb.w, true) end
+        elseif lb.shown then
+            lb.shown = false
+            Show(lb.w, false)
+        end
+    end
+end
+
+local function QueuePlates()
+    if Plates.queued then return end
+    Plates.queued = true
+    ExecuteInGameThread(function()
+        local ok, err = pcall(RefreshPlates)
+        if not ok then
+            Plates.queued = false
+            Log("nameplate error: %s", tostring(err))
+        end
+    end)
+end
+
 local function QueueRefresh()
     if State.refreshQueued then return end
     State.refreshQueued = true
@@ -1086,7 +1365,8 @@ local function StartLoop()
     if State.loopStarted then return end
     State.loopStarted = true
     LoopAsync(Config.UpdateIntervalMs, function()
-        if State.visible then QueueRefresh() end
+        if State.visible then QueueRefresh()
+        elseif Plates.on then QueuePlates() end
         return false
     end)
 end
@@ -1097,6 +1377,7 @@ end
 local function SetVisible(on)
     State.visible = on
     if on then
+        ExecuteInGameThread(HidePlates)   -- the map covers the 3D view
         State.tick = 0
         StartLoop()
         QueueRefresh()
@@ -1111,6 +1392,13 @@ local function SetVisible(on)
             end
         end)
     end
+end
+
+local function ToggleNameplates()
+    Plates.on = not Plates.on
+    Log("nameplates %s", Plates.on and "on" or "off")
+    if Plates.on then StartLoop()
+    else ExecuteInGameThread(HidePlates) end
 end
 
 local function Browse(step)
@@ -1269,6 +1557,7 @@ Bind(Config.Keys.PrevMap, nil, function() Browse(-1) end)
 Bind(Config.Keys.FollowMe, nil, FollowMe)
 Bind(Config.Keys.Overview, nil, ToggleOverview)
 Bind(Config.Keys.Calibrate, nil, ToggleCalibration)
+if Config.Keys.Nameplates then Bind(Config.Keys.Nameplates, nil, ToggleNameplates) end
 Bind(Config.Keys.Record, nil, RecordPoint)
 Bind(Config.Keys.ClearPoints, nil, ClearPoints)
 Bind(Config.Keys.Debug, { ModifierKey.CONTROL }, DumpDiagnostics)
@@ -1282,6 +1571,8 @@ for _, st in ipairs(Steps) do
     Bind("DOWN_ARROW", mods, function() MoveCursor(0, step) end)
 end
 
+
+if Plates.on then StartLoop() end
 
 local calibrated = 0
 for _, row in ipairs(MapOrder) do if Transforms[row] then calibrated = calibrated + 1 end end
