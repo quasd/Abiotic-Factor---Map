@@ -123,7 +123,12 @@ local pc = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:Pers
 
 local created = {}
 local function NewWidgetObj(className)
-    local w = MockObj(className .. "_" .. (#created + 1), { __class = className })
+    local w = MockObj(className .. "_" .. (#created + 1) .. "#", { __class = className })
+    if className == "TextBlock" then
+        -- Font is read back after SetFont to check that the size took effect.
+        rawset(w, "Font", { Size = 24 })
+        rawset(w, "SetFont", function(s, f) record(s.__name, "SetFont", f); s.Font = { Size = f.Size, FontObject = f.FontObject } end)
+    end
     created[#created + 1] = w
     return w
 end
@@ -279,7 +284,7 @@ assert(lastCall(hostWidget.__name, "AddToViewport"), "added to viewport")
 local root, bg, panel, screen, rule, map, unknown = table.unpack(created, 1, 7)
 local marker = created[7 + 8 + 2 + 1]
 local title, status = created[7 + 8 + 2 + 2], created[7 + 8 + 2 + 3]
-local PER_BUILD = 20 + 8 * 2 + 10 * 3   -- widgets per overlay build: base, 8 players x2, 10 sectors x3
+local PER_BUILD = 20 + 8 * 2 + 10 * 3 + 9 * 6   -- per overlay build: base, 8 players x2, 10 sectors x3, 9 markers x6 parts
 local function playerWidgets(i) return created[20 + 2 * i - 1], created[20 + 2 * i] end
 assert(map.__class == "Image" and unknown.__class == "TextBlock" and title.__class == "TextBlock", "widget roles")
 local brush = lastCall(map.__name, "SetBrushFromTexture")

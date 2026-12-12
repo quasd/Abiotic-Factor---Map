@@ -35,7 +35,7 @@ Collected maps: `/Game/Blueprints/Characters/Abiotic_CharacterProgressionCompone
 
 Levels: `DT_Levels` and `/Game/Maps/`. There is a persistent `Facility` level plus streamed sub-levels (`Facility_Office1..4`, `Facility_MF*`, `Facility_Labs*`, `Facility_Dam*`, `Facility_Plant`, `Facility_Residence`, `Facility_Security`, `Facility_Reservoir`, `Facility_Containment`, `Facility_Pens`, …). `DarkFusion`/`DF_*` and other worlds have no paper map, so the overlay shows "Unknown area" there.
 
-Textures used for UI: `/Game/Textures/GUI/Icons/icon_arrow_left` (the marker; it points left, so the mod rotates it by −180°).
+Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px disc, 58 px across). Each position marker is a teardrop built from it: a small `CanvasPanel` holds three layers (dark outline, white ring, colour), and each layer is a disc plus a square turned 45°. The square's side equals the disc radius r, and its centre sits r/√2 above the disc centre, so its sides are tangent to the disc and its top corner is the tip. The tip points up inside the canvas, and the canvas is rotated by heading + 90°. The marker box is 7% of the map height (20 to `Config.MarkerSize` units).
 
 ## Overlay technique
 
@@ -45,7 +45,11 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_arrow_left` (the marker; it
 - Layout: the mod reads the viewport with `WidgetLayoutLibrary:GetViewportSize` / `GetViewportScale` and divides pixels by the DPI scale to get Slate units. It fits a PDA-style panel (header, 2:1 map, two-line footer) inside a safe margin (`Config.SafeMargin`, 4% of the shorter side) and re-applies sizes and font sizes when the viewport changes; the widgets are not rebuilt. Text boxes are as wide as the map, wrap, and clip to their bounds, so text can't leave the panel.
 - Footer and text: UMG font sizes are points (1 pt = 4/3 Slate units), so box heights use size x 4/3 x 1.3 per line. The footer has padding above, below and at the sides of its two lines. If a line would be too wide for the footer, the status font shrinks until it fits. The bottom `Config.HotbarReserve` (13%) of the screen is kept free so the panel never covers the hotbar.
 - Style: colours come from the GatePal journal PDA (`/Game/Textures/GUI/Journal/journal_pda_bg`: charcoal bezel, green screen, pale grey-blue text). Text uses the game's UI font `/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font` (faces `Default` / `Bold`). If the font can't be loaded, the default font is kept and only its size changes.
-- Untested in game: whether UE4SS accepts the `SetFont` struct with `TypefaceFontName`. Every styling call is wrapped in `pcall`, so a failure leaves default styling instead of breaking the overlay.
+- In game (Dec 2026), `SetFont` with a Lua table had no visible effect. The footer came out in the default 24 pt Roboto, white and too big, and its second line was clipped. Text styling now tries these ways in order, and reads `Font.Size` back after each one:
+  1. a table (`FontObject`, `TypefaceFontName`, `Size`);
+  2. a copy of the widget's own `Font` struct with fields changed;
+  3. a size-only copy.
+  The first way that works is kept for the session, and the log says which one it was (`text: font set via …`). It also logs each failure. If none of them works, the default font is drawn with `SetRenderScale(size/24)`, and the box is enlarged by 24/size so the scaled text still fills it. Colour is tried first as an `FSlateColor` table, then as a copy of `ColorAndOpacity`. The overlay is also styled and laid out before `AddToViewport`, so the Slate widgets are built with the final fonts.
 
 ## Other players
 

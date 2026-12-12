@@ -30,7 +30,7 @@ Config.HotbarReserve = 0.13
 Config.MapScale = 1.0
 Config.Font = "/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font.texgyreadventor_Font"
 Config.BackgroundOpacity = 0.55
-Config.MarkerSize = 34          -- largest marker size; it shrinks with the map
+Config.MarkerSize = 44          -- largest marker size; it shrinks with the map
 Config.MarkerColor = { R = 1.0, G = 0.15, B = 0.1, A = 1.0 }
 
 -- Other players: an arrow and name per other player in the sector being shown.
@@ -65,7 +65,8 @@ Config.UpdateIntervalMs = 33
 -- abstract), so we instantiate this tiny game widget blueprint (an empty
 -- AbioticWidget containing one Spacer) and swap its root for our own canvas.
 Config.HostWidget = "/Game/Blueprints/Widgets/Trading/W_TraderItem_Entry_Blank.W_TraderItem_Entry_Blank_C"
-Config.MarkerTexture = "/Game/Textures/GUI/Icons/icon_arrow_left.icon_arrow_left"
+-- Disc used to draw the position markers (teardrop: disc + pointed tip).
+Config.MarkerTexture = "/Game/Textures/GUI/Icons/icon_objective_circle.icon_objective_circle"
 
 -- Map pamphlet rows, from the game's DT_MapPamphlets data table (FJournalMap:
 -- Sector, AssociatedLevel, MapImage). Texture paths are the game's own assets,

@@ -470,7 +470,7 @@ local function ComputeLayout(vw, vh)
     L.titleY = top + L.pad + (L.headerH - L.pad) / 2
     L.mapY = top + L.pad + L.headerH + L.mapH / 2
     L.footerY = L.mapY + L.mapH / 2 + L.footerH / 2
-    L.marker = Clamp(L.mapH * 0.05, 16, Config.MarkerSize)
+    L.marker = Clamp(L.mapH * 0.07, 20, Config.MarkerSize)
     L.dot = Clamp(L.mapH * 0.014, 5, 12)
     L.cursor = Clamp(L.mapH * 0.04, 14, 32)
     return L
@@ -501,19 +501,95 @@ local function Font()
     return GameFont
 end
 
-local function StyleText(tb, size, bold, color, justify)
-    local font = Font()
-    pcall(function()
-        if font then
-            tb:SetFont({ FontObject = font, TypefaceFontName = FName(bold and "Bold" or "Default"),
-                         Size = size, LetterSpacing = 0, SkewAmount = 0 })
-        else
-            local f = tb.Font
-            f.Size = size
-            tb:SetFont(f)
+-- Text styling. How UE4SS converts FSlateFontInfo / FSlateColor arguments is
+-- not certain for this game, so several ways are tried in order and the first
+-- one that takes effect (checked by reading the property back) is kept for
+-- the session and logged. If no way works, the text keeps the default font
+-- (24 pt) and is drawn smaller with a render scale instead (TextScale).
+local DEFAULT_FONT_SIZE = 24
+local TextScale = {}        -- TextBlock address -> render scale (fallback only)
+local StyleWay = { font = nil, color = nil }
+
+local function FontSizeIs(tb, size)
+    local ok, cur = pcall(function() return tb.Font.Size end)
+    if not ok or type(cur) ~= "number" then return true end   -- cannot read back: trust the call
+    return math.abs(cur - size) < 0.01
+end
+
+local FONT_WAYS = {
+    { "table", function(tb, font, face, size)
+        tb:SetFont({ FontObject = font, TypefaceFontName = face, Size = size, LetterSpacing = 0, SkewAmount = 0 })
+    end },
+    { "property copy", function(tb, font, face, size)
+        local f = tb.Font
+        if font then f.FontObject = font end
+        f.TypefaceFontName = face
+        f.Size = size
+        tb:SetFont(f)
+    end },
+    { "size only", function(tb, font, face, size)
+        local f = tb.Font
+        f.Size = size
+        tb:SetFont(f)
+    end },
+}
+
+local function SetFontSize(tb, size, bold)
+    local font, face = Font(), FName(bold and "Bold" or "Default")
+    if StyleWay.font ~= "scale" then
+        for _, way in ipairs(FONT_WAYS) do
+            if StyleWay.font == nil or StyleWay.font == way[1] then
+                local ok, err = pcall(way[2], tb, font, face, size)
+                if ok and FontSizeIs(tb, size) then
+                    if StyleWay.font == nil then StyleWay.font = way[1]; Log("text: font set via %s", way[1]) end
+                    TextScale[tb:GetAddress()] = nil
+                    return
+                end
+                if StyleWay.font == nil then Log("text: font via %s failed: %s", way[1], ok and "size not applied" or tostring(err)) end
+                if StyleWay.font == way[1] then break end   -- the chosen way failed this time: fall back for this text
+            end
         end
-    end)
-    pcall(function() tb:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 }) end)
+        if StyleWay.font == nil then
+            StyleWay.font = "scale"
+            Log("text: SetFont unusable, scaling the default %d pt font instead", DEFAULT_FONT_SIZE)
+        end
+    end
+    local k = size / DEFAULT_FONT_SIZE
+    TextScale[tb:GetAddress()] = k
+    pcall(function() tb:SetRenderScale({ X = k, Y = k }) end)
+end
+
+local function SetTextColor(tb, color)
+    local ways = {
+        { "table", function() tb:SetColorAndOpacity({ SpecifiedColor = color, ColorUseRule = 0 }) end },
+        { "property copy", function()
+            local c = tb.ColorAndOpacity
+            c.SpecifiedColor = color
+            tb:SetColorAndOpacity(c)
+        end },
+    }
+    for _, way in ipairs(ways) do
+        if StyleWay.color == nil or StyleWay.color == way[1] then
+            local ok, err = pcall(way[2])
+            if ok then
+                if StyleWay.color == nil then StyleWay.color = way[1]; Log("text: colour set via %s", way[1]) end
+                return
+            end
+            if StyleWay.color == nil then Log("text: colour via %s failed: %s", way[1], tostring(err)) end
+        end
+    end
+    if StyleWay.color == nil then StyleWay.color = "none"; Log("text: colour cannot be set; text stays white") end
+end
+
+-- Scale of a TextBlock drawn with the render-scale fallback (1 otherwise).
+local function TextScaleOf(tb)
+    local ok, addr = pcall(function() return tb:GetAddress() end)
+    return ok and TextScale[addr] or 1
+end
+
+local function StyleText(tb, size, bold, color, justify)
+    SetFontSize(tb, size, bold)
+    SetTextColor(tb, color)
     pcall(function() tb:SetShadowOffset({ X = 1, Y = 1 }) end)
     pcall(function() tb:SetShadowColorAndOpacity(Style.Shadow) end)
     pcall(function() tb:SetJustification(justify or JUSTIFY_CENTER) end)
@@ -528,7 +604,50 @@ end
 
 local function SetWrap(tb, width)
     pcall(function() tb:SetAutoWrapText(true) end)
-    pcall(function() tb.WrapTextAt = width end)
+    pcall(function() tb.WrapTextAt = width / TextScaleOf(tb) end)
+end
+
+-- Box for a TextBlock; with the render-scale fallback the layout box is
+-- enlarged by 1/scale so that the scaled text fills exactly w x h.
+local function SetTextBox(slot, tb, w, h, x, y)
+    local k = TextScaleOf(tb)
+    SetBox(slot, w / k, h / k, x, y)
+end
+
+-- Position marker: a teardrop (disc plus a 45-degree square whose corner is
+-- the tip) in three layers: dark outline, white ring, colour. Drawn from the
+-- game's disc icon and plain boxes so it stays sharp at any size. The tip
+-- points up inside its canvas; rotate the canvas by heading + 90.
+local MARKER_LAYERS = { { r = 0.30, color = { R = 0.004, G = 0.004, B = 0.006, A = 1 } },
+                        { r = 0.26, color = { R = 1, G = 1, B = 1, A = 1 } },
+                        { r = 0.20 } }
+local DISC_FILL = 58 / 64     -- the disc covers 58 of the texture's 64 pixels
+local function BuildMarker(tree, canvas, color)
+    local disc = FindOrLoad(Config.MarkerTexture)
+    local parts = {}
+    for i, layer in ipairs(MARKER_LAYERS) do
+        local c = layer.color or color
+        local sq = NewWidget("/Script/UMG.Image", tree)
+        sq:SetColorAndOpacity(c)
+        sq:SetRenderTransformAngle(45)
+        local d = NewWidget("/Script/UMG.Image", tree)
+        if disc then d:SetBrushFromTexture(disc, false) end
+        d:SetColorAndOpacity(c)
+        parts[i] = { r = layer.r, sqSlot = Place(canvas, sq, 2 * i), discSlot = Place(canvas, d, 2 * i + 1) }
+    end
+    return parts
+end
+
+-- Size the marker canvas (slot) to s and lay out its layers.
+local function SizeMarker(slot, parts, s)
+    slot:SetSize({ X = s, Y = s })
+    for _, p in ipairs(parts) do
+        local r = p.r * s
+        p.discSlot:SetSize({ X = 2 * r / DISC_FILL, Y = 2 * r / DISC_FILL })
+        p.discSlot:SetPosition({ X = 0, Y = 0 })
+        p.sqSlot:SetSize({ X = r, Y = r })
+        p.sqSlot:SetPosition({ X = 0, Y = -r / math.sqrt(2) })
+    end
 end
 
 -- Sizes, positions and fonts; re-run when the viewport size / DPI changes.
@@ -538,24 +657,24 @@ local function ApplyLayout(ui, L)
     SetBox(ui.ruleSlot, L.mapW, math.max(1, math.floor(L.pad / 4)), 0, L.mapY - L.mapH / 2 - L.pad / 2)
     SetBox(ui.mapSlot, L.mapW, L.mapH, 0, L.mapY)
     local inner = L.mapW * 0.8
-    SetBox(ui.unknownSlot, inner, L.mapH * 0.6, 0, L.mapY)
     StyleText(ui.unknown, L.titleSize, false, Style.Title)
+    SetTextBox(ui.unknownSlot, ui.unknown, inner, L.mapH * 0.6, 0, L.mapY)
     SetWrap(ui.unknown, inner)
     for _, d in ipairs(ui.dots) do d.slot:SetSize({ X = L.dot, Y = L.dot }) end
     local thick = math.max(2, math.floor(L.cursor / 10))
     ui.cursorHSlot:SetSize({ X = L.cursor, Y = thick })
     ui.cursorVSlot:SetSize({ X = thick, Y = L.cursor })
-    ui.markerSlot:SetSize({ X = L.marker, Y = L.marker })
-    SetBox(ui.titleSlot, L.mapW, L.headerH, 0, L.titleY)
+    SizeMarker(ui.markerSlot, ui.markerParts, L.marker)
     StyleText(ui.title, L.titleSize, true, Style.Title)
+    SetTextBox(ui.titleSlot, ui.title, L.mapW, L.headerH, 0, L.titleY)
     for _, pl in ipairs(ui.players) do
-        pl.slot:SetSize({ X = L.marker * 0.85, Y = L.marker * 0.85 })
+        SizeMarker(pl.slot, pl.parts, L.marker * 0.85)
         pl.labelSlot:SetAutoSize(true)
         pl.size = nil   -- restyled by the next DrawPlayer
     end
     L.labelSize = math.floor(Clamp(L.textSize * 0.9, 7, 12))
     L.labelMaxW = L.mapW * 0.22
-    SetBox(ui.statusSlot, L.statusW, L.statusH, 0, L.footerY)
+    SetTextBox(ui.statusSlot, ui.status, L.statusW, L.statusH, 0, L.footerY)
     SetWrap(ui.status, L.statusW)
     ui.statusText, ui.statusSize = nil, nil   -- restyle on the next SetStatus
 end
@@ -569,11 +688,16 @@ local function SetStatus(ui, s)
     if size ~= ui.statusSize then
         ui.statusSize = size
         StyleText(ui.status, size, false, Style.Text)
+        if L then
+            SetTextBox(ui.statusSlot, ui.status, L.statusW, L.statusH, 0, L.footerY)
+            SetWrap(ui.status, L.statusW)
+        end
     end
     SetText(ui.status, s)
 end
 
 local MAX_DOTS = 8
+
 local MAX_PLAYERS = 8
 
 -- An instance of the host widget with its root replaced by an empty canvas.
@@ -639,10 +763,8 @@ local function BuildOverlay()
     ui.cursorHSlot = Place(ui.root, ui.cursorH, 6)
     ui.cursorVSlot = Place(ui.root, ui.cursorV, 6)
 
-    ui.marker = NewWidget("/Script/UMG.Image", tree)
-    local arrow = FindOrLoad(Config.MarkerTexture)
-    if arrow then ui.marker:SetBrushFromTexture(arrow, false) end
-    ui.marker:SetColorAndOpacity(Config.MarkerColor)
+    -- Markers are small canvases (filled at the end, see BuildMarker) rotated as a whole.
+    ui.marker = NewWidget("/Script/UMG.CanvasPanel", tree)
     ui.markerSlot = Place(ui.root, ui.marker, 7)
 
     ui.title = NewWidget("/Script/UMG.TextBlock", tree)
@@ -654,9 +776,7 @@ local function BuildOverlay()
     -- Other players: arrow + name label each (pool, hidden when unused).
     ui.players = {}
     for i = 1, MAX_PLAYERS do
-        local m = NewWidget("/Script/UMG.Image", tree)
-        if arrow then m:SetBrushFromTexture(arrow, false) end
-        m:SetColorAndOpacity(Config.OtherPlayerColor)
+        local m = NewWidget("/Script/UMG.CanvasPanel", tree)
         local label = NewWidget("/Script/UMG.TextBlock", tree)
         ui.players[i] = { marker = m, slot = Place(ui.root, m, 7), label = label,
                           labelSlot = Place(ui.root, label, 7) }
@@ -680,9 +800,11 @@ local function BuildOverlay()
         ui.sectors[i] = sec
     end
 
+    ui.markerParts = BuildMarker(tree, ui.marker, Config.MarkerColor)
+    for _, pl in ipairs(ui.players) do pl.parts = BuildMarker(tree, pl.marker, Config.OtherPlayerColor) end
+
     -- Nothing in the overlay takes input; the game keeps the mouse and keys.
     widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
-    widget:AddToViewport(60)
     return widget, ui
 end
 
@@ -709,7 +831,10 @@ local function EnsureOverlay()
         return false
     end
     State.widget, State.ui = w, uiOrErr
+    -- Styled and laid out before it goes on screen, so the Slate widgets are
+    -- built with the final fonts even where a later SetFont would not apply.
     UpdateLayout(true)
+    w:AddToViewport(60)
     Log("overlay created")
     return true
 end
@@ -787,7 +912,7 @@ local function DrawPlayer(ui, i, o, x, y, heading)
     local pl = ui.players[i]
     local L = State.layout
     pl.slot:SetPosition({ X = x, Y = y })
-    pl.marker:SetRenderTransformAngle(heading - 180)   -- arrow texture points left
+    pl.marker:SetRenderTransformAngle(heading + 90)   -- the marker tip points up
     pl.x, pl.y = x, y
     local size = L and Labels.FitSize(o.name, L.labelMaxW, L.labelSize, 7) or 10
     if pl.size ~= size then
@@ -913,8 +1038,8 @@ local function ApplyOverview(ui, G, currentRow)
             Show(sec.frame, true)
             Show(sec.fill, true)
             -- Name inside the sector box (wrapped, clipped); hidden when too small.
-            SetBox(sec.labelSlot, w * 0.9, math.min(h * 0.9, L.lineH * 2), x, y)
             StyleText(sec.label, L.textSize, true, sec.lit and Style.Title or Style.Text)
+            SetTextBox(sec.labelSlot, sec.label, w * 0.9, math.min(h * 0.9, L.lineH * 2), x, y)
             SetWrap(sec.label, w * 0.9)
             Show(sec.label, w >= 48 and h >= L.lineH and not sec.lit)
         else
@@ -968,7 +1093,7 @@ local function RefreshOverview(ui, pawn)
         local x, y, inside = OverviewPos(G, loc.X, loc.Y)
         ui.markerSlot:SetPosition({ X = x, Y = y })
         State.selfX, State.selfY = x, y
-        ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(G.ref, ControlYaw()) - 180)
+        ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(G.ref, ControlYaw()) + 90)
         ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
         markerShown = true
         for _, o in ipairs(State.others) do
@@ -1055,7 +1180,7 @@ local function Refresh()
             ui.markerSlot:SetPosition({ X = x, Y = y })
             State.selfX, State.selfY = x, y
             -- The arrow texture points left (180 deg on screen).
-            ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(t, ControlYaw()) - 180)
+            ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(t, ControlYaw()) + 90)
             ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
             markerShown = true
         end

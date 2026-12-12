@@ -2,7 +2,7 @@
 
 An in-game 2D map overlay for Abiotic Factor, built as a UE4SS Lua mod:
 
-- **M** shows or hides the map of the sector you are in. A red arrow marks your position and the way you're facing.
+- **M** shows or hides the map of the sector you are in. A red pin marks your position, and its tip points the way you're facing.
 - **Fog of war:** a sector's map appears only after you have picked up that sector's paper map. The mod reads the game's own replicated collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
 - The mod draws the game's own map textures and icons. It ships no third-party images.
 
@@ -94,7 +94,7 @@ A point is recorded only when the map on screen is the sector the mod detects yo
 
 ## How it works (and why this design)
 
-- **Drawing: runtime UMG from Lua.** The overlay is a normal UE widget. The mod creates a tiny existing game widget blueprint (`W_TraderItem_Entry_Blank`), replaces its root with a `CanvasPanel` built at runtime (background, map `Image`, marker `Image`, `TextBlock`s), and adds it to the viewport.
+- **Drawing: runtime UMG from Lua.** The overlay is a normal UE widget. The mod creates a tiny existing game widget blueprint (`W_TraderItem_Entry_Blank`), replaces its root with a `CanvasPanel` built at runtime (background, map `Image`, teardrop markers made of disc and square `Image`s, `TextBlock`s). It styles the widget and then adds it to the viewport.
   - Rejected: UE4SS's ImGui GUI, because it opens a separate debug window rather than drawing over the game.
   - Rejected: a C++ UE4SS mod, because it needs an MSVC toolchain this machine doesn't have.
   - Rejected: a custom-cooked widget pak, because it needs the UE editor.
@@ -103,7 +103,7 @@ A point is recorded only when the map on screen is the sector the mod detects yo
 - **Map data:** `DT_MapPamphlets` (row struct `FJournalMap`) links each sector to its texture (`/Game/Models/Environment/Facility/…`, 1024×512). `Map_Containment` reuses the Office 1 texture in the game data, so containment levels use the Labs map instead.
 - **Fog:** the replicated `Abiotic_CharacterProgressionComponent_C.CurrentMaps` holds the row names of maps you've picked up. Because it is replicated, it is also correct on multiplayer clients.
 - **Sector detection:** the mod looks at the floor component under the player, falling back to a short downward line trace. The streaming sub-level it belongs to (`/Game/Maps/Facility_Office2…`) is mapped by prefix (`Config.LevelToMap`). Floor that belongs to the persistent `Facility` level keeps the last sector.
-- **Marker:** the player's location goes through the calibrated transform, and the arrow is rotated by control yaw + map rotation. When you are outside the picture, the arrow is clamped to the edge and drawn faded.
+- **Marker:** the player's location goes through the calibrated transform, and the pin is rotated by control yaw + map rotation. When you are outside the picture, the arrow is clamped to the edge and drawn faded.
 
 Research notes, class names and asset paths are in [docs/NOTES.md](docs/NOTES.md).
 
