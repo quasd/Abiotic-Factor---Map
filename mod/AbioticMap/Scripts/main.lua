@@ -2715,6 +2715,7 @@ local function RefreshWorld(ui, pawn)
     end
     w.npcs = w.npcs or {}
     local npcs = NPC.Shown()
+    State.Mark("npc widgets")
     local nsz = Clamp(L.mapW * 0.015, 13, 20)
     local nShown = 0
     for _, it in ipairs(npcs) do
@@ -3479,13 +3480,54 @@ function State.Sky.Str(s)
         tostring(s.cube), s.int and string.format("%.3f", s.int) or "?")
 end
 
+-- After a long frame: the sky light now, how recently the FX changed, and every
+-- SkyLight actor in the world (a second one streaming in or out also rebuilds).
+-- At most every 20 s; runs only after a hitch.
+function State.Sky.AfterHitch(gap)
+    if Config.LogSkyLight ~= true or gap < 100 or os.clock() - (State.Sky.dumpAt or -99) < 20 then return end
+    State.Sky.dumpAt = os.clock()
+    local pc = GetLocalPC()
+    if not pc then return end
+    local since = State.Sky.at and string.format("%.2f s", os.clock() - State.Sky.at) or "never"
+    local parts = {}
+    pcall(function()
+        local cls = Find("/Script/Engine.SkyLight")
+        local out = {}
+        Find("/Script/Engine.Default__GameplayStatics"):GetAllActorsOfClass(pc, cls, out)
+        for _, v in ipairs(out) do
+            local okg, a = pcall(function() return v:get() end)
+            if not okg then a = v end
+            local d = "?"
+            pcall(function()
+                local c = a.LightComponent
+                d = string.format("%s vis=%s cube=%s", a:GetFullName():match("[^%.:]+%.[^%.:]+:PersistentLevel%.(.*)$")
+                    or a:GetFullName(), tostring(c:IsVisible()),
+                    c.Cubemap and Valid(c.Cubemap) and c.Cubemap:GetFName():ToString() or "none")
+                d = a:GetFullName():match("/Game/Maps/([^%.]+)") .. ":" .. d
+            end)
+            parts[#parts + 1] = d
+        end
+    end)
+    Log("sky after %.0f ms hitch: %s; last env fx %s ago (#%d); sky lights: %s", gap,
+        State.Sky.Str(State.Sky.State(pc)), since, State.Sky.calls, #parts > 0 and table.concat(parts, ", ") or "none")
+end
+
 function State.Sky.Hook()
     if State.Sky.hooked or State.Sky.tries >= 5 or Config.LogSkyLight ~= true or not GetLocalPC() then return end
     State.Sky.tries = State.Sky.tries + 1
     -- pre-hook only (like the mod's other hooks): each call logs the state the last one left
+    -- Logs a call only when the light's visibility, cubemap or skybox flag differs from
+    -- the last call, or after 2 s without calls (fades call it every frame).
     local ok, err = pcall(RegisterHook, State.Sky.pc, function(ctx)
+        local now = os.clock()
         State.Sky.calls = State.Sky.calls + 1
-        State.Sky.Log("env fx #%d at %s", State.Sky.calls, State.Sky.Str(State.Sky.State(ctx:get())))
+        State.Sky.at = now
+        local s = State.Sky.State(ctx:get())
+        local key = tostring(s.flag) .. tostring(s.vis) .. tostring(s.cube)
+        if key ~= State.Sky.key or now - (State.Sky.prev or 0) > 2 then
+            State.Sky.Log("env fx #%d at %s", State.Sky.calls, State.Sky.Str(s))
+        end
+        State.Sky.key, State.Sky.prev = key, now
     end)
     State.Sky.hooked = ok
     Log("sky watch: %s", ok and "hooked UpdateToNewEnvironmentFX" or ("cannot hook: " .. tostring(err)))
@@ -3507,6 +3549,7 @@ local function StartLoop()
                 -- mod: time in the mod's own tasks since the last check (the rest is the game)
                 if gap and gap >= (Config.HitchLogMs or 50) and gap < 5000 then
                     Log("hitch: ~%.0f ms frame (mod %.0f ms; area %s)", gap, State.modMs, tostring(State.level))
+                    State.Sky.AfterHitch(gap)
                 end
                 State.modMs = 0
             end, "hitch")
