@@ -858,10 +858,16 @@ function NPC.Update(pawn, scan)
     NPC.n = NPC.n + 1
     local wt = NPC.worlds[key]
     if not wt then wt = {}; NPC.worlds[key] = wt end
+    -- FindAllOf walks every object (a frame hitch), so at most every 5 s.
+    local since = os.time() - (NPC.scannedAt or 0)
+    if not scan and since >= 0 and since < 5 then return end
+    NPC.scannedAt = os.time()
     local p
     pcall(function() local l = pawn:K2_GetActorLocation(); p = { x = l.X, y = l.Y, z = l.Z } end)
+    local t0 = os.clock()
     local loaded = NPC.Loaded()
     if not NPC.logged or scan then
+        Log("npcs: scan took %.0f ms", (os.clock() - t0) * 1000)
         NPC.logged = true
         local parts = {}
         for i, n in ipairs(loaded) do

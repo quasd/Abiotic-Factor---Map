@@ -1163,6 +1163,7 @@ do
         end
         local realTime, now = os.time, 2000000
         os.time = function(...) if select("#", ...) > 0 then return realTime(...) end return now end
+        local function step() now = now + 5; frames(30) end   -- NPC scans are 5 s apart
         local npcBase = #created   -- NPC widgets are made on first use
         local function shown()
             local out = {}
@@ -1185,14 +1186,16 @@ do
             { NarrativeState = 0, NarrativeNPC_ConversationRow = { RowName = FName("Janet_Offices") } })
         local trader = npc("NarrativeNPC_Human_TRADER_C", 3, 2800, { NarrativeState = 0 })
         World.npcs = { abe, janet, trader }
-        frames(30)
+        step()
         assert(shown() == "", "NPCs not talked to are not shown: " .. shown())
         rawset(abe, "NarrativeState", 2)   -- FirstContactMade
         frames(30)
+        assert(shown() == "", "no NPC rescan within 5 s: " .. shown())
+        step()
         assert(shown() == "Abe", "NPC talked to is shown by its game name: " .. shown())
         -- standing next to the vendor counts as talking to it
         World.loc = { X = 100, Y = 2700, Z = 100 }
-        frames(30)
+        step()
         assert(shown() == "TRADER", "vendor met by standing next to it (Abe now out of view): " .. shown())
         local tradeImg
         for i = npcBase + 1, #created do
@@ -1202,30 +1205,30 @@ do
         assert(tradeImg and visible(tradeImg), "vendor drawn with the suitcase icon")
         now = now + 20
         World.loc = { X = 0, Y = 0, Z = 100 }
-        frames(30)
+        step()
         local f = npcFile()
         assert(f:find('["Abe_Offices"] = { name = "Abe", x = 0, y = -2800', 1, true) and f:find("met = true", 1, true)
             and f:find('["Janet_Offices"] = { name = "Janet", x = 0, y = -2600, z = 100, vendor = false, met = false }', 1, true)
             and f:find('["NarrativeNPC_Human_TRADER_C"]', 1, true), "NPCs saved: " .. f)
         -- "all" also shows the ones not met yet; false hides them
-        C.WorldMapNPCs = "all"; frames(30)
+        C.WorldMapNPCs = "all"; step()
         assert(shown() == "Abe,Janet,TRADER", "all NPCs: " .. shown())
-        C.WorldMapNPCs = false; frames(30)
+        C.WorldMapNPCs = false; step()
         assert(shown() == "", "WorldMapNPCs = false hides NPCs: " .. shown())
         C.WorldMapNPCs = nil
         -- unloaded: still shown from npcs.lua; gone from its spot when you are there: forgotten
         World.npcs = { trader }
-        frames(30)
+        step()
         assert(shown() == "Abe,TRADER", "NPC kept while not loaded: " .. shown())
         World.loc = { X = 0, Y = -2750, Z = 100 }
-        frames(30)
+        step()
         now = now + 20
-        frames(30)
+        step()
         assert(shown() == "" and not npcFile():find("Abe_Offices", 1, true), "NPC not at its spot forgotten: " .. npcFile())
         -- a dead NPC is forgotten
         World.loc = { X = 0, Y = 0, Z = 100 }
         rawset(trader, "IsDead", true)
-        frames(30)
+        step()
         assert(shown() == "", "dead NPC forgotten: " .. shown())
         World.npcs = nil
         os.time = realTime
