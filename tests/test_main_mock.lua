@@ -101,12 +101,20 @@ floorComp.GetFullName = function()
     return string.format("StaticMeshComponent /Game/Maps/%s.%s:PersistentLevel.SM_Floor.StaticMeshComponent0", World.level, World.level)
 end
 
+-- An inventory slot; other fields are missing (reading one is a Lua error, counted)
+local slotMisses = 0
+local function Slot(row)
+    return setmetatable({ ItemDataTable = { RowName = FNameMock(row) } }, { __index = function(_, k)
+        slotMisses = slotMisses + 1
+        error("no field " .. k)
+    end })
+end
 -- Inventory component whose CurrentInventory holds the given item rows (nil = empty slot)
 local function Inventory(name, items)
     return MockObj(name, { CurrentInventory = { ForEach = function(_, fn)
         for i = 1, #items + 1 do   -- plus one empty slot
             local r = items[i]
-            fn(i, { get = function() return { ItemDataTable = { RowName = FNameMock(r or "None") } } end })
+            fn(i, { get = function() return Slot(r or "None") end })
         end
     end } })
 end
@@ -126,7 +134,7 @@ local pawn = MockObj("Abiotic_PlayerCharacter_C /Game/Maps/Facility.Facility:Per
 })
 pawn.CharacterEquipSlotInventory = MockObj("EquipInv", { CurrentInventory = { ForEach = function(_, fn)
     for i, r in ipairs(World.selfEquip) do
-        fn(i, { get = function() return { ItemDataTable = { RowName = FNameMock(r) } } end })
+        fn(i, { get = function() return Slot(r) end })
     end
 end } })
 -- The player blueprint class: its look events (mouse panning finds them by name)
@@ -1257,6 +1265,10 @@ do
                 "Abiotic_PlayerCorpse_C", "Button_Keypad_C" }) do
             assert((scans[c] or 0) == 0, c .. " scanned " .. tostring(scans[c]) .. " times")
         end
+        -- empty slots: no other field names tried once ItemDataTable gave a row
+        local m0 = slotMisses
+        frames(60)
+        assert(slotMisses == m0, "empty inventory slots read other fields: " .. (slotMisses - m0))
         -- Config.EngineSettings: set once with console commands
         local cmds = {}
         for _, c in ipairs(calls) do

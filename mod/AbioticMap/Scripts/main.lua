@@ -508,30 +508,40 @@ local PagerSet = {}
 for _, r in ipairs(Config.PagerItems or {}) do PagerSet[r:lower()] = true end
 
 -- Row name of an inventory slot (FAbioticInventoryItemSlot), or nil if empty.
--- The field that worked is tried first next time (a failed field costs an error).
-local SLOT_FIELDS = { "ItemDataTable", "ItemRowHandle", "ItemDataRow" }
+-- The field that worked is tried first next time. Once one has given a row,
+-- "None" from it means an empty slot: the others are not tried (a missing
+-- field costs a Lua error, and empty slots are most of an inventory).
+local SLOT_FIELDS = { "ItemDataTable", "ItemRowHandle", "ItemDataRow", learned = false }
 local function SlotRow(slot)
     for i, f in ipairs(SLOT_FIELDS) do
         local ok, s = pcall(function() return slot[f].RowName:ToString() end)
         if ok and type(s) == "string" and s ~= "" and s ~= "None" then
             if i > 1 then table.remove(SLOT_FIELDS, i); table.insert(SLOT_FIELDS, 1, f) end
+            SLOT_FIELDS.learned = true
             return s
         end
+        if ok and i == 1 and SLOT_FIELDS.learned then return nil end
     end
     return nil
 end
 
 -- Item rows in a character's inventories, and whether any inventory was readable.
-local function InventoryRows(pawn)
-    local rows, readable = {}, false
+-- With stop, reading ends at the first row for which stop(row) is true.
+local function InventoryRows(pawn, stop)
+    local rows, readable, done = {}, false, false
     for _, prop in ipairs(Config.PagerInventories or {}) do
+        if done then break end
         pcall(function()
             local inv = pawn[prop]
             if not Valid(inv) then return end
             inv.CurrentInventory:ForEach(function(_, elem)
                 readable = true
+                if done then return end
                 local r = SlotRow(elem:get())
-                if r then rows[#rows + 1] = r end
+                if r then
+                    rows[#rows + 1] = r
+                    if stop and stop(r) then done = true end
+                end
             end)
         end)
     end
@@ -539,10 +549,12 @@ local function InventoryRows(pawn)
 end
 
 local function HasPager(pawn)
-    for _, r in ipairs((InventoryRows(pawn))) do
-        if PagerSet[r:lower()] then return true end
-    end
-    return false
+    local found = false
+    InventoryRows(pawn, function(r)
+        if PagerSet[r:lower()] then found = true end
+        return found
+    end)
+    return found
 end
 
 local function PlayerName(pawn)
