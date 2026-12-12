@@ -7,6 +7,7 @@ Config.Keys = {
     NextMap     = "PAGE_DOWN",-- while open: browse to the next found map
     PrevMap     = "PAGE_UP",  -- while open: browse to the previous found map
     FollowMe    = "HOME",     -- while open: jump back to the sector you are in
+    Overview    = "O",        -- while open: all calibrated sectors at their world positions
     Calibrate   = "F8",       -- while open: toggle calibration mode
     Record      = "RETURN",   -- calibration: record "I am standing here" point
     ClearPoints = "DEL",      -- calibration: delete this map's recorded points

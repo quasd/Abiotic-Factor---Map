@@ -53,6 +53,11 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_arrow_left` (the marker; it
 - Pager check: the mod reads `CharacterEquipSlotInventory`, `CharacterHotbarInventory` and `CharacterInventory` (`Abiotic_InventoryComponent_C.CurrentInventory`, slot field `ItemDataTable.RowName`) and compares row names case-insensitively with `Config.PagerItems`.
 - Not tested in game: whether a client can read other players' inventories. If they are not replicated, `"both"` hides everyone; the `Ctrl+F9` log shows `inv readable=false` in that case, and `"self"` is the fallback.
 
+## Overview
+
+- Each calibrated sector's texture rectangle is mapped back to the world with `Calib.TexToWorld`, the inverse of the similarity. World points are rotated into the orientation of the first calibrated map in `Config.Maps` order, so that map's image is drawn unrotated. The bounding box of all sectors is then fitted, with proportions kept, into the same screen area as the single map. Every other sector image is rotated by `ref.angle - t.angle` and scaled by its own world size.
+- Player headings use `yaw + ref.angle`. Positions outside the area are clamped and dimmed (local player) or hidden (other players).
+
 ## Risks / unknowns (no in-game run yet)
 
 1. The `WidgetBlueprintLibrary:Create` + root swap approach renders. If it doesn't, the log shows `overlay build error` or `overlay not built`.

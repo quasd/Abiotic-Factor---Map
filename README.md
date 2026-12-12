@@ -57,11 +57,16 @@ Your `calibration_user.lua`, if any, is saved first to `calibration/` in this re
 | `M` | any time | show / hide the map |
 | `Page Down` / `Page Up` | map open | browse the maps you have found |
 | `Home` | map open | go back to the map of the sector you are in |
+| `O` | map open | overview of all calibrated sectors at their real positions / back to one sector |
 | `F8` | map open | calibration mode on / off |
 | arrows (Shift = 1 px, Ctrl = 40 px, plain = 8 px) | calibration | move the yellow cursor |
 | `Enter` | calibration | record "I am standing at the cursor" |
 | `Del` | calibration | delete this map's points |
 | `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
+
+## Overview
+
+Press `O` while the map is open to see every calibrated sector at its real place in the world, fitted to the screen. Found sectors show their map. Sectors you have not found are dark boxes with their name. Sectors that are not calibrated yet are left out, and the footer counts them. Your arrow and other players (under the pager rule) are drawn across all sectors. The office floors overlap because they sit above each other; the sector you are in is drawn on top.
 
 ## Other players
 

@@ -55,4 +55,13 @@ local back = assert(load(chunk))()
 assert(#back.Map_Dam == 5 and back.Empty == nil, "round trip")
 near(back.Map_Dam[2].x, pts[2].x, 0.06, "x round trip")
 
+-- TexToWorld inverts WorldToTex
+do
+    local t = assert(Calib.Solve({ { x = 100, y = -50, u = 10, v = 20 }, { x = 5100, y = 3000, u = 700, v = 400 } }))
+    for _, p in ipairs({ { 0, 0 }, { 1024, 512 }, { 333, 77 } }) do
+        local x, y = Calib.TexToWorld(t, p[1], p[2])
+        local u, v = Calib.WorldToTex(t, x, y)
+        assert(math.abs(u - p[1]) < 1e-6 and math.abs(v - p[2]) < 1e-6, "TexToWorld round trip")
+    end
+end
 print("test_calib: OK")

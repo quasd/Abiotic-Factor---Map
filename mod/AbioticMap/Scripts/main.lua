@@ -122,6 +122,7 @@ local State = {
     tick = 0, loopStarted = false, refreshQueued = false,
     pc = nil,
     others = {}, otherRows = {}, selfPager = false,
+    overview = false,       -- all calibrated sectors in world position
 }
 
 local function GetLocalPC()
@@ -358,6 +359,8 @@ local Style = {
     Title  = { R = 0.800, G = 0.820, B = 0.900, A = 1.0 },
     Text   = { R = 0.560, G = 0.600, B = 0.680, A = 1.0 },
     Shadow = { R = 0, G = 0, B = 0, A = 0.7 },
+    Locked = { R = 0.012, G = 0.014, B = 0.018, A = 0.92 },
+    Lit    = { R = 1, G = 1, B = 1, A = 1 },
 }
 
 local function NewWidget(classPath, outer)
@@ -620,6 +623,23 @@ local function BuildOverlay()
         Show(m, false); Show(label, false)
     end
 
+    -- Overview: frame + fill + name per sector (in Config.Maps order).
+    ui.sectors = {}
+    for i, row in ipairs(MapOrder) do
+        local sec = { row = row }
+        sec.frame = NewWidget("/Script/UMG.Image", tree)
+        sec.frame:SetColorAndOpacity(Style.Rule)
+        sec.frameSlot = Place(ui.root, sec.frame, 2)
+        sec.fill = NewWidget("/Script/UMG.Image", tree)
+        sec.fill:SetColorAndOpacity(Style.Locked)
+        sec.fillSlot = Place(ui.root, sec.fill, 3)
+        sec.label = NewWidget("/Script/UMG.TextBlock", tree)
+        sec.labelSlot = Place(ui.root, sec.label, 6)
+        SetText(sec.label, MapsByRow[row].Name)
+        for _, w in ipairs({ sec.frame, sec.fill, sec.label }) do Show(w, false) end
+        ui.sectors[i] = sec
+    end
+
     -- Nothing in the overlay takes input; the game keeps the mouse and keys.
     widget:SetVisibility(VIS_HIT_TEST_INVISIBLE)
     widget:AddToViewport(60)
@@ -721,6 +741,124 @@ local function UpdateDots(ui, row)
     end
 end
 
+-- Draw other player i at slot offset x,y with an on-screen heading (degrees).
+local function DrawPlayer(ui, i, o, x, y, heading)
+    local pl = ui.players[i]
+    local L = State.layout
+    pl.slot:SetPosition({ X = x, Y = y })
+    pl.marker:SetRenderTransformAngle(heading - 180)   -- arrow texture points left
+    pl.labelSlot:SetPosition({ X = x, Y = y + (L and L.marker or 20) * 0.5 })
+    if pl.name ~= o.name then pl.name = o.name; SetText(pl.label, o.name) end
+end
+
+local function ShowPlayers(ui, n)
+    for i, pl in ipairs(ui.players) do
+        Show(pl.marker, i <= n)
+        Show(pl.label, i <= n)
+    end
+end
+
+local function OtherYaw(o)
+    local yaw = 0
+    pcall(function() yaw = o.pawn:K2_GetActorRotation().Yaw end)
+    return yaw
+end
+
+local function ControlYaw()
+    local yaw = 0
+    local pc = GetLocalPC()
+    pcall(function() yaw = pc:GetControlRotation().Yaw end)
+    return yaw
+end
+
+------------------------------------------------------------------------------
+-- Overview: every calibrated sector at its world position
+------------------------------------------------------------------------------
+-- World points are rotated into the orientation of the first calibrated map
+-- (its texture is drawn unrotated) and fitted, keeping proportions, into the
+-- same screen area as the single map. Uncalibrated sectors are left out.
+local function ComputeOverview(L)
+    local ref
+    for _, row in ipairs(MapOrder) do if Transforms[row] then ref = Transforms[row]; break end end
+    if not ref or not L then return nil end
+    local qr, qi = ref.ar / ref.scale, ref.ai / ref.scale
+    local TX, TY = Config.TextureSize.X, Config.TextureSize.Y
+    local minx, miny, maxx, maxy = math.huge, math.huge, -math.huge, -math.huge
+    local sectors, missing = {}, 0
+    for _, row in ipairs(MapOrder) do
+        local t = Transforms[row]
+        if t then
+            for _, c in ipairs({ { 0, 0 }, { TX, 0 }, { TX, TY }, { 0, TY } }) do
+                local x, y = Calib.TexToWorld(t, c[1], c[2])
+                local px, py = x * qr - y * qi, x * qi + y * qr
+                minx, maxx = math.min(minx, px), math.max(maxx, px)
+                miny, maxy = math.min(miny, py), math.max(maxy, py)
+            end
+            local x, y = Calib.TexToWorld(t, TX / 2, TY / 2)
+            sectors[row] = { cx = x * qr - y * qi, cy = x * qi + y * qr,
+                             w = TX / t.scale, h = TY / t.scale, angle = ref.angle - t.angle }
+        else
+            missing = missing + 1
+        end
+    end
+    local areaW, areaH = L.mapW - 2 * L.pad, L.mapH - 2 * L.pad
+    local k = math.min(areaW / math.max(maxx - minx, 1e-3), areaH / math.max(maxy - miny, 1e-3))
+    return { ref = ref, qr = qr, qi = qi, k = k, ox = (minx + maxx) / 2, oy = (miny + maxy) / 2,
+             y0 = L.mapY, areaW = areaW, areaH = areaH, sectors = sectors, missing = missing }
+end
+
+-- World X,Y -> overview slot offset, and whether it lies inside the area.
+local function OverviewPos(G, x, y)
+    local px, py = x * G.qr - y * G.qi, x * G.qi + y * G.qr
+    local sx, sy = (px - G.ox) * G.k, (py - G.oy) * G.k
+    local inside = math.abs(sx) <= G.areaW / 2 and math.abs(sy) <= G.areaH / 2
+    sx = Clamp(sx, -G.areaW / 2, G.areaW / 2)
+    sy = Clamp(sy, -G.areaH / 2, G.areaH / 2)
+    return sx, G.y0 + sy, inside
+end
+
+local function HideSectors(ui)
+    for _, sec in ipairs(ui.sectors) do
+        for _, w in ipairs({ sec.frame, sec.fill, sec.label }) do Show(w, false) end
+    end
+end
+
+-- Place the sector images (on entering the overview and every poll).
+local function ApplyOverview(ui, G, currentRow)
+    local L = State.layout
+    local bw = math.max(1, math.floor(L.pad / 4))
+    for _, sec in ipairs(ui.sectors) do
+        local g = G and G.sectors[sec.row]
+        if g then
+            local x, y = (g.cx - G.ox) * G.k, G.y0 + (g.cy - G.oy) * G.k
+            local w, h = g.w * G.k, g.h * G.k
+            local top = sec.row == currentRow
+            SetBox(sec.frameSlot, w + 2 * bw, h + 2 * bw, x, y)
+            SetBox(sec.fillSlot, w, h, x, y)
+            sec.frameSlot:SetZOrder(top and 4 or 2)
+            sec.fillSlot:SetZOrder(top and 5 or 3)
+            sec.frame:SetRenderTransformAngle(g.angle)
+            sec.fill:SetRenderTransformAngle(g.angle)
+            local found = IsRevealed(sec.row)
+            local tex = found and MapTexture(sec.row) or nil
+            if tex and not sec.lit then
+                sec.fill:SetBrushFromTexture(tex, false)
+                sec.fill:SetColorAndOpacity(Style.Lit)
+                sec.lit = true
+            end
+            Show(sec.frame, true)
+            Show(sec.fill, true)
+            -- Name inside the sector box (wrapped, clipped); hidden when too small.
+            SetBox(sec.labelSlot, w * 0.9, math.min(h * 0.9, L.lineH * 2), x, y)
+            StyleText(sec.label, L.textSize, true, sec.lit and Style.Title or Style.Text)
+            SetWrap(sec.label, w * 0.9)
+            Show(sec.label, w >= 48 and h >= L.lineH and not sec.lit)
+        else
+            for _, wdg in ipairs({ sec.frame, sec.fill, sec.label }) do Show(wdg, false) end
+        end
+    end
+end
+
 local KEY_LABELS = { PAGE_UP = "PgUp", PAGE_DOWN = "PgDn", HOME = "Home", END = "End", RETURN = "Enter",
     DEL = "Del", INSERT = "Ins", ESCAPE = "Esc", SPACE = "Space", BACKSPACE = "Bksp" }
 local function KeyLabel(k) return KEY_LABELS[k] or k end
@@ -735,6 +873,60 @@ local function ResetWorldState()
     State.layout = nil
     TexCache = {}
     State.others, State.otherRows, State.selfPager = {}, {}, false
+end
+
+local function RefreshOverview(ui, pawn)
+    local L = State.layout
+    if not ui.overviewOn or State.tick % 15 == 1 or ui.overviewLayout ~= L then
+        ui.overviewOn, ui.overviewLayout = true, L
+        State.overviewGeo = ComputeOverview(L)
+        ApplyOverview(ui, State.overviewGeo, State.detectedRow)
+        State.shownRow, State.shownOwned = false, nil   -- sector view re-applies on return
+        Show(ui.map, false)
+        Show(ui.unknown, State.overviewGeo == nil)
+        if not State.overviewGeo then
+            SetText(ui.unknown, "No sector is calibrated yet.\nCalibrate sectors in the sector view ("
+                .. KeyLabel(Config.Keys.Calibrate) .. ").")
+        end
+        SetText(ui.title, "Facility overview")
+        for _, d in ipairs(ui.dots) do Show(d.w, false) end
+        Show(ui.cursorH, false)
+        Show(ui.cursorV, false)
+    end
+    local G = State.overviewGeo
+
+    local markerShown, shownPlayers = false, 0
+    if G then
+        local loc = pawn:K2_GetActorLocation()
+        local x, y, inside = OverviewPos(G, loc.X, loc.Y)
+        ui.markerSlot:SetPosition({ X = x, Y = y })
+        ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(G.ref, ControlYaw()) - 180)
+        ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
+        markerShown = true
+        for _, o in ipairs(State.others) do
+            if shownPlayers >= MAX_PLAYERS then break end
+            if Valid(o.pawn) and OtherVisible(o) then
+                local ol = o.pawn:K2_GetActorLocation()
+                local ox, oy, oin = OverviewPos(G, ol.X, ol.Y)
+                if oin then
+                    shownPlayers = shownPlayers + 1
+                    DrawPlayer(ui, shownPlayers, o, ox, oy, Calib.HeadingOnMap(G.ref, OtherYaw(o)))
+                end
+            end
+        end
+    end
+    Show(ui.marker, markerShown)
+    ShowPlayers(ui, shownPlayers)
+
+    local state = string.format("%d of %d maps found", #OwnedRows(), #MapOrder)
+    if G and G.missing > 0 then
+        state = state .. string.format("  \u{2022}  %d not calibrated (not shown)", G.missing)
+    end
+    if shownPlayers > 0 then
+        state = state .. string.format("  \u{2022}  %d other player%s", shownPlayers, shownPlayers == 1 and "" or "s")
+    end
+    SetStatus(ui, state .. "\n" .. string.format("%s sector view   %s here   %s close",
+        KeyLabel(Config.Keys.Overview), KeyLabel(Config.Keys.FollowMe), KeyLabel(Config.Keys.Toggle)))
 end
 
 local function Refresh()
@@ -768,6 +960,15 @@ local function Refresh()
         UpdateOthers(pawn)
     end
 
+    if State.overview then
+        RefreshOverview(ui, pawn)
+        return
+    end
+    if ui.overviewOn then
+        ui.overviewOn = false
+        HideSectors(ui)
+    end
+
     local row = CurrentViewRow()
     ShowRow(ui, row)
     local revealed = IsRevealed(row) and Valid(TexCache[row])
@@ -783,11 +984,8 @@ local function Refresh()
             local cv = math.max(0, math.min(Config.TextureSize.Y, v))
             local x, y = TexToSlot(cu, cv)
             ui.markerSlot:SetPosition({ X = x, Y = y })
-            local yaw = 0
-            local pc = GetLocalPC()
-            pcall(function() yaw = pc:GetControlRotation().Yaw end)
             -- The arrow texture points left (180 deg on screen).
-            ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(t, yaw) - 180)
+            ui.marker:SetRenderTransformAngle(Calib.HeadingOnMap(t, ControlYaw()) - 180)
             ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
             markerShown = true
         end
@@ -797,7 +995,6 @@ local function Refresh()
     -- Other players in the shown sector, under the pager rule.
     local shownPlayers = 0
     if revealed and t then
-        local L = State.layout
         for _, o in ipairs(State.others) do
             if shownPlayers >= MAX_PLAYERS then break end
             if o.row == row and Valid(o.pawn) and OtherVisible(o) then
@@ -805,22 +1002,13 @@ local function Refresh()
                 local u, v = Calib.WorldToTex(t, loc.X, loc.Y)
                 if u >= 0 and v >= 0 and u <= Config.TextureSize.X and v <= Config.TextureSize.Y then
                     shownPlayers = shownPlayers + 1
-                    local pl = ui.players[shownPlayers]
                     local x, y = TexToSlot(u, v)
-                    pl.slot:SetPosition({ X = x, Y = y })
-                    local yaw = 0
-                    pcall(function() yaw = o.pawn:K2_GetActorRotation().Yaw end)
-                    pl.marker:SetRenderTransformAngle(Calib.HeadingOnMap(t, yaw) - 180)
-                    pl.labelSlot:SetPosition({ X = x, Y = y + (L and L.marker or 20) * 0.5 })
-                    if pl.name ~= o.name then pl.name = o.name; SetText(pl.label, o.name) end
+                    DrawPlayer(ui, shownPlayers, o, x, y, Calib.HeadingOnMap(t, OtherYaw(o)))
                 end
             end
         end
     end
-    for i, pl in ipairs(ui.players) do
-        Show(pl.marker, i <= shownPlayers)
-        Show(pl.label, i <= shownPlayers)
-    end
+    ShowPlayers(ui, shownPlayers)
 
     local calibOn = State.calibrating and revealed
     Show(ui.cursorH, calibOn)
@@ -858,9 +1046,9 @@ local function Refresh()
                 state = state .. "  \u{2022}  equip a pager locator to see others"
             end
         end
-        hints = string.format("%s/%s browse   %s here   %s calibrate   %s close",
-            K(Config.Keys.PrevMap), K(Config.Keys.NextMap), K(Config.Keys.FollowMe), K(Config.Keys.Calibrate),
-            K(Config.Keys.Toggle))
+        hints = string.format("%s/%s browse   %s here   %s overview   %s calibrate   %s close",
+            K(Config.Keys.PrevMap), K(Config.Keys.NextMap), K(Config.Keys.FollowMe), K(Config.Keys.Overview),
+            K(Config.Keys.Calibrate), K(Config.Keys.Toggle))
     end
     local status = state .. "\n" .. hints
     SetStatus(ui, status)
@@ -920,17 +1108,27 @@ local function Browse(step)
     if idx < 1 then idx = #rows end
     State.follow = false
     State.viewRow = rows[idx]
+    State.overview = false
     QueueRefresh()
 end
 
 local function FollowMe()
     if not State.visible then return end
     State.follow = true
+    State.overview = false
+    QueueRefresh()
+end
+
+local function ToggleOverview()
+    if not State.visible then return end
+    State.overview = not State.overview
+    State.calibrating = false
     QueueRefresh()
 end
 
 local function ToggleCalibration()
     if not State.visible then return end
+    State.overview = false
     State.calibrating = not State.calibrating
     if State.calibrating then
         ExecuteInGameThread(function()
@@ -1053,6 +1251,7 @@ Bind(Config.Keys.Toggle, nil, function() SetVisible(not State.visible) end)
 Bind(Config.Keys.NextMap, nil, function() Browse(1) end)
 Bind(Config.Keys.PrevMap, nil, function() Browse(-1) end)
 Bind(Config.Keys.FollowMe, nil, FollowMe)
+Bind(Config.Keys.Overview, nil, ToggleOverview)
 Bind(Config.Keys.Calibrate, nil, ToggleCalibration)
 Bind(Config.Keys.Record, nil, RecordPoint)
 Bind(Config.Keys.ClearPoints, nil, ClearPoints)

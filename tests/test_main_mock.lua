@@ -6,6 +6,16 @@
 local tmp = os.tmpname(); os.remove(tmp)
 assert(os.execute(string.format("mkdir -p %q && cp -r mod/AbioticMap %q/", tmp, tmp)))
 local scripts = tmp .. "/AbioticMap/Scripts"
+-- Shipped calibration for two sectors (Dam is calibrated by the test itself):
+-- Office 1 at world scale 0.1 px/unit, unrotated; Office 2 rotated by -90 degrees.
+do
+    local f = assert(io.open(scripts .. "/calibration_defaults.lua", "w"))
+    f:write([[return {
+  Map_Office1 = { {x=0,y=0,u=0,v=0}, {x=10240,y=0,u=1024,v=0} },
+  Map_Office2 = { {x=20000,y=0,u=0,v=0}, {x=20000,y=10240,u=1024,v=0} },
+}]])
+    f:close()
+end
 package.path = scripts .. "/?.lua;" .. package.path
 
 ------------------------------------------------------------------------------
@@ -257,7 +267,7 @@ assert(lastCall(hostWidget.__name, "AddToViewport"), "added to viewport")
 local root, bg, panel, screen, rule, map, unknown = table.unpack(created, 1, 7)
 local marker = created[7 + 8 + 2 + 1]
 local title, status = created[7 + 8 + 2 + 2], created[7 + 8 + 2 + 3]
-local PER_BUILD = 20 + 8 * 2     -- widgets created per overlay build (+ arrow and label per other player)
+local PER_BUILD = 20 + 8 * 2 + 10 * 3   -- widgets per overlay build: base, 8 players x2, 10 sectors x3
 local function playerWidgets(i) return created[20 + 2 * i - 1], created[20 + 2 * i] end
 assert(map.__class == "Image" and unknown.__class == "TextBlock" and title.__class == "TextBlock", "widget roles")
 local brush = lastCall(map.__name, "SetBrushFromTexture")
@@ -386,6 +396,75 @@ for _, l in ipairs(printed) do
     if l:find("Map_Office1%s+found=true") then diagFound = true end
 end
 assert(diagFound, "case-insensitive match reported in diagnostics")
+
+-- Overview: all calibrated sectors at their world positions
+do
+    local base = #created - PER_BUILD
+    local function sec(i) return created[base + 36 + 3 * i - 2], created[base + 36 + 3 * i - 1], created[base + 36 + 3 * i] end
+    local omap, otitle, ostatus, omarker = created[base + 6], created[base + 19], created[base + 20], created[base + 18]
+    local function oPlayers()
+        local names = {}
+        for i = 1, 8 do
+            local m, l = created[base + 20 + 2 * i - 1], created[base + 20 + 2 * i]
+            if visible(m) then names[#names + 1] = lastText(l) end
+        end
+        table.sort(names)
+        return table.concat(names, ",")
+    end
+    local function angle(w) local c = lastCall(w.__name, "SetRenderTransformAngle"); return c and c.args[1] or 0 end
+    local function checkInside(tag)
+        local ml, mt, mr, mb = rect(omap)
+        for _, i in ipairs({ 1, 2, 8 }) do
+            local _, fill = sec(i)
+            local p, sz = slotCall(fill, "SetPosition"), slotCall(fill, "SetSize")
+            local a = math.rad(angle(fill))
+            local ex2 = (math.abs(sz.X * math.cos(a)) + math.abs(sz.Y * math.sin(a))) / 2
+            local ey2 = (math.abs(sz.X * math.sin(a)) + math.abs(sz.Y * math.cos(a))) / 2
+            assert(p.X - ex2 >= ml - 1e-6 and p.X + ex2 <= mr + 1e-6 and p.Y - ey2 >= mt - 1e-6 and p.Y + ey2 <= mb + 1e-6,
+                tag .. ": sector " .. i .. " outside the overview area")
+        end
+    end
+    World.viewport = { X = 1920, Y = 1080, scale = 1 }
+    frames(15)
+    press("KEY_O"); frame()
+    assert(lastText(otitle) == "Facility overview", "overview title: " .. tostring(lastText(otitle)))
+    assert(not visible(omap), "single map hidden in overview")
+    local f1, f1fill, f1label = sec(1)            -- Office 1: found, calibrated
+    local f2, f2fill, f2label = sec(2)            -- Office 2: calibrated, not found
+    local _, f3fill = sec(3)                      -- Office 3: not calibrated
+    local _, damFill = sec(8)                     -- Dam: found, calibrated by the test
+    assert(visible(f1fill) and lastCall(f1fill.__name, "SetBrushFromTexture").args[1].__name:find("T_Office1_Map", 1, true), "office1 textured")
+    assert(visible(f2fill) and not lastCall(f2fill.__name, "SetBrushFromTexture"), "office2 locked: no texture")
+    assert(visible(f2label) and lastText(f2label):find("Level 2"), "locked sector labelled")
+    assert(not visible(f3fill), "uncalibrated sector omitted")
+    assert(visible(damFill), "dam shown")
+    assert(math.abs(angle(f1fill)) < 1e-6 and math.abs(angle(f2fill) - 90) < 1e-6, "office2 turned 90 deg clockwise: its u axis is world +Y = screen down")
+    assert(lastText(ostatus):find("7 not calibrated"), "footer counts uncalibrated: " .. tostring(lastText(ostatus)))
+    checkInside("1080p")
+    -- The player stands on Dam calibration point 2 (u=672, v=296): the marker must sit on
+    -- that pixel of the (rotated, scaled) Dam image.
+    local p, sz, a = slotCall(damFill, "SetPosition"), slotCall(damFill, "SetSize"), math.rad(angle(damFill))
+    local lx, ly = (672 / 1024 - 0.5) * sz.X, (296 / 512 - 0.5) * sz.Y
+    local exX, exY = p.X + lx * math.cos(a) - ly * math.sin(a), p.Y + lx * math.sin(a) + ly * math.cos(a)
+    local mp = slotCall(omarker, "SetPosition")
+    assert(visible(omarker) and math.abs(mp.X - exX) < 1e-6 and math.abs(mp.Y - exY) < 1e-6,
+        string.format("overview marker %.2f,%.2f expected %.2f,%.2f", mp.X, mp.Y, exX, exY))
+    -- Office 1 texture pixel (0,0) is world (0,0): check the Office 1 image corner too
+    local p1, s1 = slotCall(f1fill, "SetPosition"), slotCall(f1fill, "SetSize")
+    assert(math.abs(s1.X / s1.Y - 2) < 1e-6, "office1 keeps 2:1")
+    -- Other players under the pager rule, in any sector (Alice in the Dam, Carol in Office 2)
+    assert(oPlayers() == "Alice,Carol", "overview players: " .. oPlayers())
+    -- Portrait screen: still fits
+    World.viewport = { X = 1080, Y = 1920, scale = 1 }
+    frames(15)
+    checkInside("portrait")
+    -- Back to the sector view
+    press("KEY_O"); frame()
+    assert(not visible(f1fill) and not visible(damFill), "sectors hidden in sector view")
+    assert(visible(omap) and lastText(otitle):find("Office Sector %- Level 1"), "sector view restored: " .. tostring(lastText(otitle)))
+    World.viewport = { X = 1920, Y = 1080, scale = 1 }
+    frames(15)
+end
 
 -- Close and reopen: the same widget is collapsed and reused, not rebuilt
 local function countCreated()

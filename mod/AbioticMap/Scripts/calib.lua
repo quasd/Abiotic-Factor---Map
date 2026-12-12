@@ -48,6 +48,13 @@ function Calib.WorldToTex(t, x, y)
     return r + t.br, i + t.bi
 end
 
+-- Inverse of WorldToTex: z = (w - b) / a.
+function Calib.TexToWorld(t, u, v)
+    local d = t.ar * t.ar + t.ai * t.ai
+    local r, i = cmul(u - t.br, v - t.bi, t.ar / d, -t.ai / d)
+    return r, i
+end
+
 function Calib.HeadingOnMap(t, yaw)
     return yaw + t.angle
 end
