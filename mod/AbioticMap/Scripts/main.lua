@@ -266,10 +266,14 @@ local State = {
 }
 -- Like pcall, but logs calls that stall the frame (>= 8 ms; per name at most every 10 s).
 State.slowAt = {}
+State.depth, State.modMs = 0, 0
 function State.Timed(name, fn, ...)
     local t0 = os.clock()
+    State.depth = State.depth + 1
     local ok, err = pcall(fn, ...)
+    State.depth = State.depth - 1
     local ms = (os.clock() - t0) * 1000
+    if State.depth == 0 then State.modMs = State.modMs + ms end   -- for the hitch log
     if ms >= 8 and os.time() - (State.slowAt[name] or 0) >= 10 then
         State.slowAt[name] = os.time()
         Log("slow: %s took %.0f ms", name, ms)
@@ -2357,8 +2361,8 @@ local function RefreshWorld(ui, pawn)
     -- Legend in the bottom-left corner; button names keep clear of it.
     local size = math.floor(Clamp(L.textSize, 8, 13))
     local boxSize = math.max(size - 2, 8)
-    -- Active quests (world flags) on opening and every 60th frame, before the box is laid out.
-    if State.tick % 60 == 1 then
+    -- Active quests (world flags) soon after opening and every 60th frame, before the box is laid out.
+    if State.tick % 60 == 4 then
         local ok, err = State.Timed("quests", Quests.Update, pawn)
         if not ok and not Quests.errLogged then Quests.errLogged = true; Log("quests: %s", tostring(err)) end
     end
@@ -2507,7 +2511,7 @@ local function RefreshWorld(ui, pawn)
         Show(w.waypoints[i].tb, false)
     end
     -- Bed: like a waypoint, kept at the edge when outside the view.
-    if State.tick % 30 == 1 then State.Timed("bed", Bed.Update, pawn, State.tick == 1) end
+    if State.tick % 30 == 11 then State.Timed("bed", Bed.Update, pawn, State.tick == 11) end
     local bed = Config.WorldMapBed ~= false and Bed.key and Bed.spots[Bed.key]
     local wb = w.bed
     if bed then
@@ -3330,32 +3334,26 @@ end
 
 -- While the map is closed: note the level the player is in every 2 s, so the
 -- facility map can reveal visited areas, where the bed is, and dropped bags.
-local function QueueExplore()
+-- One step per call, each in its own frame (together they stalled one frame
+-- by 30-40 ms): "area", "bed", "bag" or "npcs".
+local function QueueExplore(step)
     ExecuteInGameThread(function()
-        local pawn
-        State.Timed("explore: area", function()
-            pawn = GetPawn()
-            if pawn and (Config.WorldMapReveal or "visited") == "visited" then
-                DetectSector(pawn)
-                MarkVisited(State.worldLevel)
-            end
-        end)
-        if pawn then
-            local ok, err = State.Timed("explore: bed", Bed.Update, pawn)
-            if not ok and not Bed.errLogged then
-                Bed.errLogged = true
-                Log("bed: %s", tostring(err))
-            end
-            ok, err = State.Timed("explore: bag", Bag.Update, pawn)
-            if not ok and not Bag.errLogged then
-                Bag.errLogged = true
-                Log("death bag: %s", tostring(err))
-            end
-            ok, err = State.Timed("explore: npcs", NPC.Update, pawn)
-            if not ok and not NPC.errLogged then
-                NPC.errLogged = true
-                Log("npcs: %s", tostring(err))
-            end
+        local pawn = GetPawn()
+        if not pawn then return end
+        if step == "area" then
+            State.Timed("explore: area", function()
+                if (Config.WorldMapReveal or "visited") == "visited" then
+                    DetectSector(pawn)
+                    MarkVisited(State.worldLevel)
+                end
+            end)
+            return
+        end
+        local t = ({ bed = Bed, bag = Bag, npcs = NPC })[step]
+        local ok, err = State.Timed("explore: " .. step, t.Update, pawn)
+        if not ok and not t.errLogged then
+            t.errLogged = true
+            Log("%s: %s", step, tostring(err))
         end
     end)
 end
@@ -3371,9 +3369,13 @@ local function StartLoop()
         if Config.LogHitches ~= false then
             ExecuteInGameThread(function()
                 local now = os.clock()
-                local gap = State.gtLast and (now - State.gtLast) * 1000
+                local gap = State.gtLast and (now - State.gtLast) * 1000 - Config.UpdateIntervalMs
                 State.gtLast = now
-                if gap and gap >= 100 and gap < 5000 then Log("hitch: ~%.0f ms frame", gap - Config.UpdateIntervalMs) end
+                -- mod: time in the mod's own tasks since the last check (the rest is the game)
+                if gap and gap >= (Config.HitchLogMs or 50) and gap < 5000 then
+                    Log("hitch: ~%.0f ms frame (mod %.0f ms; area %s)", gap, State.modMs, tostring(State.level))
+                end
+                State.modMs = 0
             end)
         end
         if not State.engineSet and (n - 1) % every == 0 then
@@ -3382,10 +3384,14 @@ local function StartLoop()
         if State.visible then QueueRefresh()
         else
             if Plates.on or (Beacons.On() and #Waypoints > 0) then QueuePlates() end
-            if n % every == 0 and WorldOn()
-                and ((Config.WorldMapReveal or "visited") == "visited" or Config.WorldMapBed ~= false
+            -- the area every ~2 s; bed, bag and NPCs every ~6 s, each in another frame
+            if WorldOn() and ((Config.WorldMapReveal or "visited") == "visited" or Config.WorldMapBed ~= false
                     or Config.WorldMapDeathBag ~= false or NPC.Mode()) then
-                QueueExplore()
+                local c = n % (3 * every)
+                if n % every == 0 then QueueExplore("area")
+                elseif c == math.floor(every / 4) then QueueExplore("bed")
+                elseif c == math.floor(every / 2) then QueueExplore("bag")
+                elseif c == math.floor(3 * every / 4) then QueueExplore("npcs") end
             end
         end
         return false

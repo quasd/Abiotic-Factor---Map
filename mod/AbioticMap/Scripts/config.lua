@@ -143,6 +143,10 @@ Config.WaypointFloorHint = 300       -- cm: further above / below than this adds
 -- How often the marker is refreshed while the map is open (milliseconds).
 Config.UpdateIntervalMs = 33
 
+-- Log frames that stall this long or longer (ms) to UE4SS.log, with the time
+-- the mod itself took in them ("hitch: ~80 ms frame (mod 2 ms; area ...)").
+Config.HitchLogMs = 50
+
 -- UMG host: UE4SS Lua cannot create a native UUserWidget (the class is
 -- abstract), so we instantiate this tiny game widget blueprint (an empty
 -- AbioticWidget containing one Spacer) and swap its root for our own canvas.

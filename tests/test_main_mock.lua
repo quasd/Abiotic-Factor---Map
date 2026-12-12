@@ -1614,7 +1614,6 @@ do
             end
         end
     end
-    realPrint("walking 10 frames: " .. moved .. " content position calls")
     assert(moved <= 20, "walking repositions map widgets: " .. moved)
     World.loc = loc0
     press("KEY_M"); frame()
@@ -1628,8 +1627,8 @@ do
         end
     end
     World.flags = { "s_main", "s_sub", "s_talk", "d_talk" }
-    press("KEY_M"); frames(2)
-    assert(shownText("Objectives"), "quest box shown as the map opens")
+    press("KEY_M"); frames(5)
+    assert(shownText("Objectives"), "quest box shown soon after the map opens")
     assert(shownText("Find the exit"), "active quest listed")
     assert(shownText("\u{2022} Open the door"), "active sub-quest listed under it")
     assert(not shownText("Talk to the boss"), "finished quest not listed")
