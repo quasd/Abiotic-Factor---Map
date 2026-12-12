@@ -29,11 +29,11 @@
 | Map_Reactors | Map_Reactor | |
 | Map_Residence | Map_ResidenceTerribleMap | |
 
-All textures are 1024×512 top-down renders. North points a different way on different maps, and there's no world-bounds metadata, so the mod needs a per-map calibration. The transform is a similarity `w = a·z + b` over complex numbers. There is no mirror term: UE is left-handed (X forward, Y right), and texture V points down, so a top-down view keeps its handedness.
+The mod no longer shows these textures (the paper-map view and its calibration were removed); the rows only decide which sectors count as found.
 
 Collected maps: `/Game/Blueprints/Characters/Abiotic_CharacterProgressionComponent_C`, property `CurrentMaps`. It is replicated: `OnRep_CurrentMaps` exists, and pickups go through `Server_AddMapToJournal`. The elements are row names, most likely `TArray<FName>`. The mod accepts FName, FString or a struct with `RowName`. **Verify this in game with Ctrl+F9.**
 
-Levels: `DT_Levels` and `/Game/Maps/`. There is a persistent `Facility` level plus streamed sub-levels (`Facility_Office1..4`, `Facility_MF*`, `Facility_Labs*`, `Facility_Dam*`, `Facility_Plant`, `Facility_Residence`, `Facility_Security`, `Facility_Reservoir`, `Facility_Containment`, `Facility_Pens`, …). `DarkFusion`/`DF_*` and other worlds have no paper map, so the overlay shows "Unknown area" there.
+Levels: `DT_Levels` and `/Game/Maps/`. There is a persistent `Facility` level plus streamed sub-levels (`Facility_Office1..4`, `Facility_MF*`, `Facility_Labs*`, `Facility_Dam*`, `Facility_Plant`, `Facility_Residence`, `Facility_Security`, `Facility_Reservoir`, `Facility_Containment`, `Facility_Pens`, …). `DarkFusion`/`DF_*` and other worlds are not on the facility map.
 
 Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px disc, 58 px across). Each position marker is a teardrop built from it: a small `CanvasPanel` holds three layers (dark outline, white ring, colour), and each layer is a disc plus a square turned 45°. The square's side equals the disc radius r, and its centre sits r/√2 above the disc centre, so its sides are tangent to the disc and its top corner is the tip. The tip points up inside the canvas, and the canvas is rotated by heading + 90°. The marker box is 7% of the map height (20 to `Config.MarkerSize` units).
 
@@ -53,7 +53,7 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
 
 ## Other players
 
-- Other characters come from `FindAllOf("Abiotic_PlayerCharacter_C")`, minus the local pawn, polled every 15 refreshes. Each one's sector uses the same floor/level detection as the local player. Position comes from `K2_GetActorLocation`, heading from `K2_GetActorRotation().Yaw`, and name from `PlayerState:GetPlayerName()`. A player is drawn only in the sector being shown, with the same calibration.
+- Other characters come from `FindAllOf("Abiotic_PlayerCharacter_C")`, minus the local pawn, polled every 15 refreshes. Position comes from `K2_GetActorLocation`, heading from `K2_GetActorRotation().Yaw`, and name from `PlayerState:GetPlayerName()`. A player is drawn when inside the facility map's view.
 - Pager check: the mod reads `CharacterEquipSlotInventory`, `CharacterHotbarInventory` and `CharacterInventory` (`Abiotic_InventoryComponent_C.CurrentInventory`, slot field `ItemDataTable.RowName`) and compares row names case-insensitively with `Config.PagerItems`.
 - Not tested in game: whether a client can read other players' inventories. If they are not replicated, `"both"` hides everyone; the `Ctrl+F9` log shows `inv readable=false` in that case, and `"self"` is the fallback.
 - Map labels: each name's box is estimated from the font metrics (`labels.lua`), and its font is shrunk to fit 22% of the map width. Labels are then placed greedily: each one tries 14 spots around its arrow (below, above, beside, diagonals, one line further), and the spot with the least overlap with earlier labels, all arrows and the area outside the map wins. Ties go to the earlier spot in that list.
@@ -117,21 +117,16 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
 
 UE4SS key binds cannot see the wheel. The game's input config (in `pakchunk0-Windows.pak`) binds `MouseScrollDown` to the action `NextHotbarItem` and `MouseScrollUp` to `PreviousHotbarItem`. `Abiotic_PlayerCharacter_C` handles them as `InpActEvt_NextHotbarItem_K2Node_InputActionEvent_7` and `InpActEvt_PreviousHotbarItem_K2Node_InputActionEvent_8`.
 
-- The mod hooks both events with `RegisterHook`. This happens on the first refresh with a pawn, since the blueprint class is loaded by then. While the map is open, a notch zooms the facility map, or flips paper maps.
+- The mod hooks both events with `RegisterHook`. This happens on the first refresh with a pawn, since the blueprint class is loaded by then. While the map is open, a notch zooms the facility map.
 - The selected slot is `CurrentHotbarSlotSelected` (`InventorySlotSelected_Struct`: `Inventory_2_B69CD60741EFD551F09ED5AFF44B1E46`, `Index_5_6BDC7B3944A5DE0B319F9FA20720872F`).
 - The index from before the scroll is put back with `Client_ForceHotbarSelection(Index)`. This is a client RPC, so it runs locally on the owning client and on a host. It is called straight after the event and then on each refresh for about 0.7 s, in case the game changes the slot late.
 - The index is also noted every refresh while the map is open, so it is right even if the hook runs after the game's change.
 - Other candidates, if the force call does not stick: `RefreshSelectedHotbarSlot(Inventory, Index, JustRefreshCurrent, Sound, SkipEquip, Holster)` and `Request_UpdateCurrentHotbarItem(InventorySlotSelected_Struct)` (server).
 - How these signatures were read: the parameter list of a cooked blueprint `Function` export starts at byte 18 (count, then `FProperty` records). There is a scratch parser; `ue_unversioned.py` does not read functions.
 
-## Overview (fallback when the facility map is missing)
+## Level geometry pipeline
 
-- Each calibrated sector's texture rectangle is mapped back to the world with `Calib.TexToWorld`, the inverse of the similarity. World points are rotated into the orientation of the first calibrated map in `Config.Maps` order, so that map's image is drawn unrotated. The bounding box of all sectors is then fitted, with proportions kept, into the same screen area as the single map. Every other sector image is rotated by `ref.angle - t.angle` and scaled by its own world size.
-- Player headings use `yaw + ref.angle`. Positions outside the area are clamped and dimmed (local player) or hidden (other players).
-
-## Automatic calibration
-
-`calibration_defaults.lua` is generated offline. No game file is changed and nothing runs in the game.
+The facility map (`render_world_map.py`), the tram lines and the buttons are generated offline from the cooked levels. No game file is changed and nothing runs in the game.
 
 **Pipeline** (the tools are in `tools/`; game data stays outside the repo):
 
@@ -140,37 +135,13 @@ UE4SS key binds cannot see the wheel. The game's input config (in `pakchunk0-Win
 3. Run `level_transforms.py <usmap> Facility.umap`. It prints every `LevelStreamingDynamic.LevelTransform`. The sector sublevels are not at the origin: Office1–3 are at (-12000, 12500), Labs is yawed 59°, Dam is yawed 270°, and so on. Runtime `GetActorLocation` includes this transform, so it has to be applied.
 4. Run `level_points.py <usmap> <Level>.umap` for each sector. It prints each StaticMeshComponent's mesh and its world transform, composed through `AttachParent`.
 5. Extract the referenced StaticMesh packages with retoc. `mesh_bounds.py` then reads `ExtendedBounds` (the local box) from each one.
-6. Run `fit_map_transform.py --meshes --bounds --levels --textures`. It keeps only flat slabs (floors and ceilings: thin axis pointing up, height under 1/4 of the width, under 40 m across), draws their top-down boxes, closes and fills the result into a floor-plan silhouette, and registers that against a mask of the map art.
-   - Mask: coloured pixels on the grey Office/Pens pages, or "not the page colour" on the dark render maps.
-   - Search: largest connected parts, holes filled.
-   - Score: `sum(silhouette * (2*mask - 1))`. This rewards covering the plan and penalises spilling outside it. The best translation for each angle and scale comes from one FFT cross-correlation.
-   - Angle: searched within ±30° of the map's north arrow (arrow tip direction + 90°). Without this prior, roughly symmetric plans (MF, Labs, Reactors) flipped.
-   - Refinement: 2° and 5% steps at half resolution, then 0.1° and 0.2% at full resolution.
-   - Output: three exact points per map.
 
 **Unversioned property layout, as found:** each export starts with 4 zero bytes, then the fragment header (skip:7, hasZero:1, last:1, count:7). Schema indices run most-derived class first, then each super. This is the reverse of the order in which UE4SS writes the usmap. Bools take one byte. `BoxSphereBounds` is a property struct here, not a native one.
-
-**Result:**
-
-| Map | Levels used | Angle | px/uu | IoU | Visual check |
-|---|---|---|---|---|---|
-| Office1 | Office1 | 98.1 | 0.0341 | 0.63 | plaza, tram, annex and NE wing on the lines; IoU is flat within ±3° |
-| Office2 | Office2 | 89.1 | 0.0332 | 0.60 | data farm and pool wing match; the SW wing is not in this level |
-| Office3 | Office3 | 91.4 | 0.0355 | 0.73 | good |
-| MF | MFWest, MFHQ, MFFoundry | 234.2 | 0.0295 | 0.61 | main corridors line up; looser, because MF slabs are large |
-| Pens | Pens | 351.2 | 0.0367 | 0.80 | very good |
-| Lab | Labs | 30.3 | 0.0294 | 0.47 | megalift shaft, Lens Epicentre and Control Center match |
-| Security | Security | 357.4 | 0.0517 | 0.84 | the map is a schematic, so this fit is approximate |
-| Dam | Dam, Dam_Central, Hydroplant, Lower, Waterfall | 84.2 | 0.0168 | 0.47 | arc, towers 1–4 and the security exit on the lines |
-| Reactors | Plant | 206.4 | 0.0246 | 0.66 | building outline matches |
-| Residence | – | – | – | – | no default: the art is too faint and has no north arrow |
-
-IoU is limited by parts drawn on a map that live in another level, and by level parts the map leaves out. It is not a direct error measure. From the score's flatness and the overlays, the expected error is about 3–10 map pixels, which is 1–3 m in the office sectors. One recorded point (F8, Enter) removes the offset part of that error.
 
 ## Risks / unknowns (no in-game run yet)
 
 1. The `WidgetBlueprintLibrary:Create` + root swap approach renders. If it doesn't, the log shows `overlay build error` or `overlay not built`.
-2. `LoadAsset` resolves the soft texture paths (the mod tries the object path, then the package path).
+2. `LoadAsset` resolves the font and icon paths (the mod tries the object path, then the package path).
 3. The element type of `CurrentMaps`.
 4. `CharacterMovement.CurrentFloor.HitResult.Component` is readable from Lua. If not, the fallback line trace is used.
 5. Whether `M` clashes with a game binding.
@@ -187,16 +158,13 @@ Do these after `./install.sh` and setting the launch option:
 3. Press `M`. The log shows `overlay created` and `facility map: loaded …`. The facility map appears centred on you with the area you stand in drawn. `Page Up`/`Page Down` zoom, the arrows pan, and `Home` recentres. Walk into a new area and it appears.
    - Scroll the mouse wheel: the map zooms and the held item stays the same (at most a brief flicker). Close the map and scroll: the hotbar changes as usual.
    - Tram lines (amber) and stations (white diamonds) show near the areas on the map.
-   - Press `O`: the paper map shows "You have not found the map of this sector yet" (fog) or the sector map, with the title and status text.
-4. Pick up a paper map. The overlay reveals that sector within about half a second.
-5. Check that the arrow sits where you stand on each found map (automatic calibration). Record one F8 point where it is off, and calibrate The Residences (README → Calibration).
-6. `Page Up`/`Page Down` cycles only through maps you have found. `Home` returns to the current sector.
-7. Join a multiplayer game as a client and repeat steps 3–5.
+4. Pick up a paper map. The facility map reveals that sector within about half a second.
+5. Join a multiplayer game as a client and repeat steps 3–4.
    - Other players' names float above their heads in the 3D view (no item needed). With an Employee Locator (trinket) or Employee Locator Watch on both players, their name also appears next to their pin on the map. The log says which projection method is in use.
    - The nameplate dims with distance but stays visible far away, disappears when you turn away, and dims when a wall is in between. Note the farthest distance at which a name still shows.
    - `F7` toggles nameplates.
    - Names stay glued to the head while you turn and walk (the log says "drawn by the engine"). If the log says "engine-drawn tags unusable", send that line; `Config.NameplateMode = "overlay"` forces the old way.
-8. Send back `…/ue4ss/Mods/AbioticMap/calibration_user.lua` and any `[AbioticMap]` errors from the log.
+6. Send back any `[AbioticMap]` errors from the log.
 
 ## Crash at the main menu: UE4SS LoadMap hook (fixed)
 

@@ -5,9 +5,8 @@ An in-game 2D map for Abiotic Factor, built as a UE4SS Lua mod. **Players: see [
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
 - **Also drawn:** your bed, tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them.
-- **O** switches to the game's own paper map of the sector you are in.
 - **Other players** are shown on the map and as nameplates.
-- **Images:** the facility map layers are rendered from the game's level geometry. Everything else uses the game's own map textures and icons. The mod ships no third-party images.
+- **Images:** the facility map layers are rendered from the game's level geometry. The markers use the game's own icons. The mod ships no third-party images and does not show the game's paper map pictures.
 
 Status: played in game on Linux (Proton). These newer features are unit-tested but not yet tried in game:
 
@@ -15,7 +14,7 @@ Status: played in game on Linux (Proton). These newer features are unit-tested b
 - connecting areas;
 - button and keypad markers.
 
-Windows has not been tested. Nine of the ten paper maps ship with a world→map calibration fitted from the game's level data. The Residences need a short calibration in game (see below).
+Windows has not been tested.
 
 ## Install (Linux script)
 
@@ -43,7 +42,7 @@ The installer:
    To use another folder, pass `--game-dir DIR`.
 3. Sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. UE4SS's LoadMap hook crashes Abiotic Factor at the main menu; see [docs/NOTES.md](docs/NOTES.md#crash-at-the-main-menu-ue4ss-loadmap-hook-fixed).
 4. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
-5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. An existing `calibration_user.lua` is never overwritten.
+5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. Your `waypoints.lua`, `visited.lua` and `bed.lua` there are never overwritten.
 6. Writes `ue4ss/abiotic-map-install-manifest.txt`, which uninstall uses.
 
 The installer refuses to run while the game is running. It also stops if a `dwmapi.dll` or `ue4ss/` exists that it didn't install. With `--force` it installs anyway: it first backs up every file it would overwrite as `*.abiotic-map-backup`, and uninstall restores those files.
@@ -88,15 +87,7 @@ Your `calibration_user.lua`, `waypoints.lua`, `visited.lua` and `bed.lua`, if an
 | `P` | facility map | add a waypoint at the view centre (where you are, unless you panned) |
 | `Del` | facility map | remove the waypoint nearest the view centre |
 | `Ctrl+Del` | facility map | remove all waypoints |
-| `O` | map open | facility map ↔ paper map of your sector |
-| `Page Down` / `Page Up`, mouse wheel | paper map | browse the maps you have found |
-| `Home` | paper map | go back to the map of the sector you are in |
-| `F8` | map open | calibration mode on / off |
 | `F7` | any time | other players' nameplates on / off |
-
-| arrows (Shift = 1 px, Ctrl = 40 px, plain = 8 px) | calibration | move the yellow cursor |
-| `Enter` | calibration | record "I am standing at the cursor" |
-| `Del` | calibration | delete this map's points |
 | `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
 
 The mouse wheel normally switches your hotbar slot. While the map is open, the mod puts your slot back after each scroll. The item may flicker for a moment. With the map closed, the wheel works as usual. `Config.MouseWheelZoom = false` leaves the wheel to the game.
@@ -121,54 +112,37 @@ The facility map is one seamless plan of the facility, built offline from the le
   - Each waypoint is a pink diamond with its number and its distance from you, such as "2  140 m". Waypoints outside the view stay at the map edge in their direction, dimmed.
   - `Del` removes the waypoint nearest the view centre; `Ctrl+Del` removes all of them.
   - They are saved in `Mods/AbioticMap/waypoints.lua` and shared by all your saves. They are not shared with other players.
-  - Up to 50 waypoints. The keys are `Config.Keys.Waypoint` and `Config.Keys.ClearPoints`.
+  - Up to 50 waypoints. The keys are `Config.Keys.Waypoint` and `Config.Keys.RemoveWaypoint`.
 - **Bed:** your bed is shown with the game's bed icon and its distance, such as "Bed  140 m". Like waypoints, it stays at the map edge, dimmed, when it is outside the view.
   - The mod reads it from your character, or finds a bed with your name on it. Beds in areas that are not loaded can't be seen, so the last seen spot is saved in `Mods/AbioticMap/bed.lua`, one entry per world.
   - When you host or play alone, the entry is the world save's name. As a client the host's save name isn't visible, so all servers share one entry; it is corrected the next time you are near your bed.
   - A bed that is gone is forgotten when you come within 30 m of its spot and the mod sees other beds there but not yours.
   - `Config.WorldMapBed = false` hides it.
 - **Names:** sectors whose map you found are labelled. The footer counts mapped areas and found maps, and shows the current zoom.
-- `Config.WorldMap = false` turns the facility map off. `Config.DefaultView = "sector"` opens the paper map first.
+- `Config.WorldMap = false` turns the facility map off.
 
-## Overview (fallback)
-
-Only used when the facility map files are missing. Press `O` while the map is open to see every calibrated sector at its real place in the world, fitted to the screen. Found sectors show their map. Sectors you have not found are dark boxes with their name. Sectors that are not calibrated yet are left out, and the footer counts them. Your arrow and other players (under the pager rule) are drawn across all sectors. The office floors overlap because they sit above each other; the sector you are in is drawn on top.
+Earlier versions also showed the game's own paper map of each sector (the `O` key), with an in-game calibration (`F8`). That view is gone. A leftover `calibration_user.lua` in the mod folder is no longer used and can be deleted.
 
 ## Other players
 
-In multiplayer, other players in the sector you are viewing show up as green pins with their name next to them. Names are shrunk to fit and placed so that they don't cover each other or any pin. This only works once that sector is calibrated. By default (`Config.RequirePager = "both"`), you and the other player must both carry a pager item. The game has no item called "pager" (all GATE staff carry one in the story). Two items detect pagers, and they count as the pager: the Employee Locator trinket (item row `trinket_friendfinder`, a signal beacon) and the Employee Locator Watch (`watch_employeelocator`). The item can be in your equipment, hotbar or inventory. Use `"self"` to only require your own, or `"off"` to always show players. You can change the item list in `Config.PagerItems`. `Ctrl+F9` logs each player's sector and pager status.
+In multiplayer, other players in view on the facility map show up as green pins with their name next to them. Names are shrunk to fit and placed so that they don't cover each other or any pin. By default (`Config.RequirePager = "both"`), you and the other player must both carry a pager item. The game has no item called "pager" (all GATE staff carry one in the story). Two items detect pagers, and they count as the pager: the Employee Locator trinket (item row `trinket_friendfinder`, a signal beacon) and the Employee Locator Watch (`watch_employeelocator`). The item can be in your equipment, hotbar or inventory. Use `"self"` to only require your own, or `"off"` to always show players. You can change the item list in `Config.PagerItems`. `Ctrl+F9` logs each player's pager status.
 
 **Nameplates.** While the map is closed, each other player's name floats above their head in the 3D view. Names are shown at any distance: fully visible up to 25 m, then dimming to 60% opacity at 80 m and staying there. They disappear when the player is behind you, and are dimmed when a wall is in between. Set `Config.NameplateOcclusion = true` to hide them behind walls instead. Names are drawn by the engine, attached to the player, so they follow movement without lag. They are bold with a dark outline. If the engine-drawn tags cannot be created, the mod logs it and places the names itself about 30 times per second; `Config.NameplateMode = "overlay"` forces that. In that mode, names of players standing together stack instead of overlapping. They need no pager item: everyone you look at gets one. Set `Config.NameplatesIgnorePager = false` to apply the map's pager rule to them too. `F7` turns them on and off; `Config.ShowNameplates = false` starts with them off. Distances, size, colour, outline (`Config.NameplateOutline`) and the wall test (`Config.NameplateOcclusion`) can be changed in `config.lua`.
 
 Keys, size, opacity and colours can be changed in `mod/AbioticMap/Scripts/config.lua`. Run `--mod-only` afterwards. If `M` clashes with a game binding, change `Config.Keys.Toggle`.
 
-## Calibration (optional fine-tune)
-
-Each paper map is a top-down picture with its own scale, rotation and offset, so the mod needs a world→map transform for each sector. `calibration_defaults.lua` ships one for every map except The Residences. They were fitted offline by registering each sector's floor geometry against the drawn floor plan (see `docs/NOTES.md`, "Automatic calibration"). They are usually within a few metres, roughly 3–10 map pixels.
-
-To correct a map in game, record your own points. **One point** keeps the automatic rotation and scale and only moves the map so that the point is exact, which is usually enough. **Two or more points** replace the automatic fit with a least-squares similarity (scale + rotation + translation) through your points. More points, spread far apart, give a better fit.
-
-1. Stand on a spot you can recognise on the paper map, such as a room corner, a door or a stair landing.
-2. Press `M`, then `F8`. Move the yellow cursor onto that spot on the map and press `Enter`.
-3. Optionally walk to a second spot far from the first and repeat. With 2 or more points your own fit replaces the automatic one; add 3–5 to improve it. The status line shows the error (RMS, in pixels). `Del` removes your points and goes back to the automatic fit.
-4. Points are saved immediately to
-   `…/Win64/ue4ss/Mods/AbioticMap/calibration_user.lua`.
-
-Please send that file back so the points can go into `calibration_defaults.lua` for everyone.
-A point is recorded only when the map on screen is the sector the mod detects you in. This guards against browsing to another map and recording on it by mistake.
-
 ## How it works (and why this design)
 
-- **Drawing: runtime UMG from Lua.** The overlay is a normal UE widget. The mod creates a tiny existing game widget blueprint (`W_TraderItem_Entry_Blank`), replaces its root with a `CanvasPanel` built at runtime (background, map `Image`, teardrop markers made of disc and square `Image`s, `TextBlock`s). It styles the widget and then adds it to the viewport.
+- **Drawing: runtime UMG from Lua.** The overlay is a normal UE widget. The mod creates a tiny existing game widget blueprint (`W_TraderItem_Entry_Blank`), replaces its root with a `CanvasPanel` built at runtime (background, a clipping canvas with one `Image` per map layer, teardrop markers made of disc and square `Image`s, `TextBlock`s). It styles the widget and then adds it to the viewport.
   - Rejected: UE4SS's ImGui GUI, because it opens a separate debug window rather than drawing over the game.
   - Rejected: a C++ UE4SS mod, because it needs an MSVC toolchain this machine doesn't have.
   - Rejected: a custom-cooked widget pak, because it needs the UE editor.
 
   Runtime UMG needs only Lua and the game's own assets.
-- **Map data:** `DT_MapPamphlets` (row struct `FJournalMap`) links each sector to its texture (`/Game/Models/Environment/Facility/…`, 1024×512). `Map_Containment` reuses the Office 1 texture in the game data, so containment levels use the Labs map instead.
+- **Map data:** `DT_MapPamphlets` (row struct `FJournalMap`) lists the sectors' paper maps; their row names and sector names are in `config.lua`. Picking one up reveals its sector. Containment levels count as the Labs sector.
 - **Fog:** the replicated `Abiotic_CharacterProgressionComponent_C.CurrentMaps` holds the row names of maps you've picked up. Because it is replicated, it is also correct on multiplayer clients.
-- **Sector detection:** the mod looks at the floor component under the player, falling back to a short downward line trace. The streaming sub-level it belongs to (`/Game/Maps/Facility_Office2…`) is mapped by prefix (`Config.LevelToMap`). Floor that belongs to the persistent `Facility` level keeps the last sector.
-- **Marker:** the player's location goes through the calibrated transform, and the pin is rotated by control yaw + map rotation. When you are outside the picture, the arrow is clamped to the edge and drawn faded.
+- **Area detection:** the mod looks at the floor component under the player, falling back to a short downward line trace. The streaming sub-level it belongs to (`/Game/Maps/Facility_Office2…`) is the area you are in; `Config.LevelToMap` maps it to its sector by prefix. In the persistent `Facility` level, your position picks the part.
+- **Marker:** world X, Y map straight onto the facility map (u = -Y, v = X, no calibration needed), and the pin is rotated by control yaw. When you pan away, the pin is clamped to the edge and drawn faded.
 
 Research notes, class names and asset paths are in [docs/NOTES.md](docs/NOTES.md).
 
@@ -176,7 +150,6 @@ Research notes, class names and asset paths are in [docs/NOTES.md](docs/NOTES.md
 
 ```bash
 tests/run.sh          # Lua unit tests + mocked-UE4SS tests + syntax checks (needs lua5.4)
-tools/extract_maps.sh /path/to/retoc   # optional: extract DT + map textures to tools/out/ (gitignored)
 ```
 
 Rebuilding the facility map needs the level mesh dumps (mesh, location and axes per level) in the scratch format `render_world_map.py` reads. Run `python3 tools/render_world_map.py --help` for the inputs; `--uu 20` is the shipped resolution (20 cm per pixel).

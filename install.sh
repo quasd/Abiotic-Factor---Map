@@ -87,7 +87,7 @@ fi
 [[ $DRY -eq 1 ]] && say "*** DRY RUN: nothing will be changed ***"
 
 install_mod_files() {
-    say "Copy mod -> $MOD_DST (your calibration, waypoints, visited areas and bed are kept)"
+    say "Copy mod -> $MOD_DST (your waypoints, visited areas and bed are kept)"
     run mkdir -p "$MOD_DST/Scripts"
     run cp "$REPO_DIR/mod/$MOD_NAME/enabled.txt" "$MOD_DST/enabled.txt"
     for f in "$REPO_DIR/mod/$MOD_NAME/Scripts/"*.lua; do

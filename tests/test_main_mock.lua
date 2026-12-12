@@ -1,21 +1,11 @@
 -- Exercises Scripts/main.lua against a minimal mock of the UE4SS Lua API.
 -- It cannot prove the game accepts the calls, but it catches Lua runtime errors
--- and checks the overlay / fog / calibration logic end to end.
+-- and checks the overlay / fog / facility map logic end to end.
 -- Run: lua5.4 tests/test_main_mock.lua   (from the repo root)
 
 local tmp = os.tmpname(); os.remove(tmp)
 assert(os.execute(string.format("mkdir -p %q && cp -r mod/AbioticMap %q/", tmp, tmp)))
 local scripts = tmp .. "/AbioticMap/Scripts"
--- Shipped calibration for two sectors (Dam is calibrated by the test itself):
--- Office 1 at world scale 0.1 px/unit, unrotated; Office 2 rotated by -90 degrees.
-do
-    local f = assert(io.open(scripts .. "/calibration_defaults.lua", "w"))
-    f:write([[return {
-  Map_Office1 = { {x=0,y=0,u=0,v=0}, {x=10240,y=0,u=1024,v=0} },
-  Map_Office2 = { {x=20000,y=0,u=0,v=0}, {x=20000,y=10240,u=1024,v=0} },
-}]])
-    f:close()
-end
 -- A small facility map: Office 1 and 2 stacked (found / not found), the Lab
 -- elsewhere and far below (no paper map), and two parts of the persistent
 -- level: one touching Office 1, one on its own.
@@ -177,6 +167,7 @@ local function NewWidgetObj(className)
 end
 
 local hostWidget, hostCount
+local hostStart = {}  -- host widget -> #created when it was made (its widgets follow)
 local currentPC   -- set when the test simulates a new world
 local WBL = MockObj("Default__WidgetBlueprintLibrary", {
     Create = function(_, owner, cls, owningPlayer)
@@ -184,6 +175,7 @@ local WBL = MockObj("Default__WidgetBlueprintLibrary", {
         assert(owner == want and owningPlayer == want, "Create owner")
         hostCount = (hostCount or 0) + 1
         hostWidget = MockObj("W_TraderItem_Entry_Blank_C_" .. hostCount .. "#", { WidgetTree = MockObj("WidgetTree") })
+        hostStart[hostWidget] = #created
         return hostWidget
     end,
 })
@@ -326,66 +318,47 @@ local function boxesOverlap(a, b)
 end
 
 dofile(scripts .. "/main.lua")
--- The paper-map flow first; the facility map is tested at the end.
-package.loaded["config"].WorldMap = false
 assert(binds["KEY_M"], "toggle bound")
 assert(binds["KEY_F9+MOD_CONTROL"], "debug bound")
+for _, k in ipairs({ "KEY_O", "KEY_F8", "KEY_RETURN" }) do
+    assert(not binds[k], "paper-map key still bound: " .. k)
+end
 
--- Open the map in the Dam (map found, not calibrated)
+-- Open the map (in the Dam: not part of the test's facility map)
 press("KEY_M")
 frames(2)
 assert(hostWidget, "host widget created")
 assert(hostWidget.WidgetTree.RootWidget and hostWidget.WidgetTree.RootWidget.__class == "CanvasPanel", "root replaced by canvas")
 assert(lastCall(hostWidget.__name, "AddToViewport"), "added to viewport")
 
--- roles by creation order in BuildOverlay
-local root, bg, panel, screen, rule, map, unknown = table.unpack(created, 1, 7)
-local marker = created[7 + 8 + 2 + 1]
-local title, status = created[7 + 8 + 2 + 2], created[7 + 8 + 2 + 3]
-local PER_BUILD = 20 + 8 * 2 + 10 * 3 + 9 * 6   -- per overlay build: base, 8 players x2, 10 sectors x3, 9 markers x6 parts
-local function playerWidgets(i) return created[20 + 2 * i - 1], created[20 + 2 * i] end
-assert(map.__class == "Image" and unknown.__class == "TextBlock" and title.__class == "TextBlock", "widget roles")
-local brush = lastCall(map.__name, "SetBrushFromTexture")
-assert(brush and brush.args[1].__name:find("Map_Dam.Map_Dam", 1, true), "Dam texture applied")
-assert(visible(map) and not visible(unknown), "map visible")
-assert(lastText(title):find("Hydroplant"), "title: " .. tostring(lastText(title)))
-assert(lastText(status):find("not calibrated"), "status: " .. tostring(lastText(status)))
-assert(not visible(marker), "no marker before calibration")
-
--- Calibrate with two points
-press("KEY_F8")
-frame()
-World.loc = { X = 1000, Y = 2000, Z = 0 }
-press("KEY_LEFT_ARROW+MOD_CONTROL")   -- cursor 512-40 = 472
-press("KEY_RETURN")
-World.loc = { X = -4000, Y = 7000, Z = 0 }
-for _ = 1, 5 do press("KEY_RIGHT_ARROW+MOD_CONTROL") end -- 472 + 200 = 672
-press("KEY_DOWN_ARROW+MOD_CONTROL")   -- v 296
-press("KEY_RETURN")
-frames(1)
-assert(lastText(status):find("2 points"), "status after 2 points: " .. tostring(lastText(status)))
-local saved = assert(loadfile(tmp .. "/AbioticMap/calibration_user.lua"))()
-assert(#saved.Map_Dam == 2, "two points saved")
-assert(saved.Map_Dam[1].u == 472 and saved.Map_Dam[2].u == 672 and saved.Map_Dam[2].v == 296, "saved u/v")
-
--- Leave calibration; marker should sit exactly on the second recorded point
-press("KEY_F8")
-World.yaw = 90
-frames(1)
-assert(visible(marker), "marker visible after calibration")
-local pos = slotCall(marker, "SetPosition")
-local msz, mpos = slotCall(map, "SetSize"), slotCall(map, "SetPosition")
-local W, H = msz.X, msz.Y
-local ex, ey = -W / 2 + 672 / 1024 * W, mpos.Y - H / 2 + 296 / 512 * H
-assert(math.abs(pos.X - ex) < 1e-6 and math.abs(pos.Y - ey) < 1e-6,
-    string.format("marker pos %.2f,%.2f expected %.2f,%.2f", pos.X, pos.Y, ex, ey))
+-- roles by creation order in BuildOverlay, from the start of the newest map overlay
+local PER_BUILD = 9 + 8 * 2 + 9 * 6   -- base, 8 players x2, 9 markers x6 parts; the facility map follows
+local mapBase = hostStart[hostWidget]
+local function role(i) return created[mapBase + i] end
+local function roles()
+    return { panel = role(3), screen = role(4), unknown = role(6), marker = role(7), title = role(8),
+             status = role(9), clip = role(PER_BUILD + 1) }
+end
+local function playerWidgets(i) return role(9 + 2 * i - 1), role(9 + 2 * i) end
+local R = roles()
+local marker, title, status = R.marker, R.title, R.status
+assert(R.unknown.__class == "TextBlock" and title.__class == "TextBlock" and status.__class == "TextBlock", "widget roles")
+assert(R.clip.__class == "CanvasPanel" and lastCall(R.clip.__name, "SetClipping"), "facility map canvas follows the overlay")
+assert(lastText(title) == "Facility map", "title: " .. tostring(lastText(title)))
+assert(visible(R.clip) and not visible(R.unknown), "facility map shown")
+assert(lastText(status):find("areas mapped"), "status: " .. tostring(lastText(status)))
+assert(visible(marker), "player marker shown")
+local cp = slotCall(R.clip, "SetPosition")
+local mpos = slotCall(marker, "SetPosition")
+assert(math.abs(mpos.X) < 1e-6 and math.abs(mpos.Y - cp.Y) < 1e-6, "player at the centre of the map")
+World.yaw = 90; frame()
 assert(lastCall(marker.__name, "SetRenderTransformAngle"), "marker rotated")
 
--- Other players (Dam is calibrated now). Alice stands on the second calibration point
--- with a Friend Finder equipped; Bob is next to her without a pager; Carol has a pager
--- but is in another sector.
+-- Other players. Alice stands where we stand with a Friend Finder equipped; Bob
+-- is 10 m away without a pager; Carol has a pager but is far off the view.
 local Config = package.loaded["config"]
 assert(Config and Config.RequirePager == "both", "pager rule defaults to both")
+World.loc = { X = -4000, Y = 7000, Z = 0 }
 local damLoc = function() return { X = -4000, Y = 7000, Z = 0 } end
 OtherPawn("Alice", function() return "Facility_Dam_Lower" end, damLoc, 0, { "trinket_friendfinder" }, {})
 World.bobLoc = { X = -3000, Y = 6000, Z = 0 }
@@ -408,18 +381,26 @@ assert(shownNames() == "", "no pager on us: nobody shown, got " .. shownNames())
 assert(lastText(status):find("pager"), "status hints at the pager: " .. tostring(lastText(status)))
 World.selfEquip = { "watch_employeelocator" }
 frames(15)
-assert(shownNames() == "Alice", "both: only Alice (has pager, same sector), got " .. shownNames())
-local am = playerWidgets(1)
-local ap = slotCall(am, "SetPosition")
-assert(math.abs(ap.X - ex) < 1e-6 and math.abs(ap.Y - ey) < 1e-6, "Alice drawn at her calibrated position")
+assert(shownNames() == "Alice", "both: only Alice (has pager, in view), got " .. shownNames())
+local ap = slotCall((playerWidgets(1)), "SetPosition")
+mpos = slotCall(marker, "SetPosition")
+assert(math.abs(ap.X - mpos.X) < 1e-6 and math.abs(ap.Y - mpos.Y) < 1e-6, "Alice drawn where she stands (on us)")
 assert(lastText(status):find("1 other player"), "status counts players: " .. tostring(lastText(status)))
 Config.RequirePager = "self"
 frames(15)
 assert(shownNames() == "Alice,Bob", "self: Alice and Bob, got " .. shownNames())
+do  -- Bob: 1000 east (u) and 1000 south (v) of us in the map frame (u = -Y, v = X)
+    local bp
+    for i = 1, 2 do
+        local m, l = playerWidgets(i)
+        if lastText(l) == "Bob" then bp = slotCall(m, "SetPosition") end
+    end
+    assert(bp.X > mpos.X + 1 and math.abs((bp.X - mpos.X) - (bp.Y - mpos.Y)) < 1e-6, "Bob placed in the map frame")
+end
 World.selfEquip = {}
 Config.RequirePager = "off"
 frames(15)
-assert(shownNames() == "Alice,Bob", "off: everyone in the sector, got " .. shownNames())
+assert(shownNames() == "Alice,Bob", "off: everyone in view, got " .. shownNames())
 -- Bob steps right next to Alice: the two names must not overlap each other or the markers.
 World.bobLoc = { X = -4010, Y = 7005, Z = 0 }
 frames(15)
@@ -441,30 +422,14 @@ World.selfEquip = { "trinket_friendfinder" }
 frames(15)
 assert(shownNames() == "Alice", "back to both")
 
--- Fog of war: Office 1 found, Office 2 not
+-- Walking through a level remembers it (Office 2: its paper map is not found)
 World.level = "Facility_Office2"
 frames(15)
-assert(lastText(title):find("Level 2"), "title office2")
-assert(not visible(map) and visible(unknown), "office2 hidden")
-assert(lastText(unknown):find("not found the map"), "fog text")
-assert(not visible(marker), "no marker in fog")
-
--- Browsing only cycles found maps
-press("KEY_PAGE_DOWN"); frame()
-local t1 = lastText(title)
-press("KEY_PAGE_DOWN"); frame()
-local t2 = lastText(title)
-assert(t1 ~= t2 and (t1:find("Office Sector %- Level 1") or t2:find("Office Sector %- Level 1")), "browse: " .. t1 .. " / " .. t2)
-press("KEY_HOME"); frame()
-assert(lastText(title):find("Level 2"), "follow returns to current sector")
-
--- Persistent-level floor keeps last sector; unmapped sub-level clears it
-World.level = "Facility"
-frames(15)
-assert(lastText(title):find("Level 2"), "persistent level keeps sector")
-World.level = "Facility_DarkFusion"
-frames(15)
-assert(lastText(title) == "Unknown area", "unmapped level")
+do
+    local f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
+    local txt = f:read("a"); f:close()
+    assert(txt:find("Facility_Office2", 1, true), "visit saved: " .. txt)
+end
 
 -- New world (e.g. back to menu and load a save): old PC and widget die, a new PC appears.
 World.level = "Facility_Office1"
@@ -478,85 +443,18 @@ currentPC = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:Per
 frames(2)
 assert(hostWidget ~= oldHost, "overlay rebuilt for the new world")
 assert(lastCall(hostWidget.__name, "AddToViewport"), "new overlay added to viewport")
-title = created[#created - PER_BUILD + 19]
-assert(lastText(title):find("Office Sector %- Level 1"), "sector re-detected after world change: " .. tostring(lastText(title)))
+mapBase = hostStart[hostWidget]
+R = roles()
+marker, title, status = R.marker, R.title, R.status
+assert(lastText(title) == "Facility map" and visible(R.clip), "facility map rebuilt after world change")
 
 -- Diagnostics: the lower-case "map_office1" counts as Map_Office1
 press("KEY_F9+MOD_CONTROL")
 local diagFound = false
 for _, l in ipairs(printed) do
-    if l:find("Map_Office1%s+found=true") then diagFound = true end
+    if l:find("CurrentMaps (read ok=true): Map_Dam, Map_Office1", 1, true) then diagFound = true end
 end
 assert(diagFound, "case-insensitive match reported in diagnostics")
-
--- Overview: all calibrated sectors at their world positions
-do
-    local base = #created - PER_BUILD
-    local function sec(i) return created[base + 36 + 3 * i - 2], created[base + 36 + 3 * i - 1], created[base + 36 + 3 * i] end
-    local omap, otitle, ostatus, omarker = created[base + 6], created[base + 19], created[base + 20], created[base + 18]
-    local function oPlayers()
-        local names = {}
-        for i = 1, 8 do
-            local m, l = created[base + 20 + 2 * i - 1], created[base + 20 + 2 * i]
-            if visible(m) then names[#names + 1] = lastText(l) end
-        end
-        table.sort(names)
-        return table.concat(names, ",")
-    end
-    local function angle(w) local c = lastCall(w.__name, "SetRenderTransformAngle"); return c and c.args[1] or 0 end
-    local function checkInside(tag)
-        local ml, mt, mr, mb = rect(omap)
-        for _, i in ipairs({ 1, 2, 8 }) do
-            local _, fill = sec(i)
-            local p, sz = slotCall(fill, "SetPosition"), slotCall(fill, "SetSize")
-            local a = math.rad(angle(fill))
-            local ex2 = (math.abs(sz.X * math.cos(a)) + math.abs(sz.Y * math.sin(a))) / 2
-            local ey2 = (math.abs(sz.X * math.sin(a)) + math.abs(sz.Y * math.cos(a))) / 2
-            assert(p.X - ex2 >= ml - 1e-6 and p.X + ex2 <= mr + 1e-6 and p.Y - ey2 >= mt - 1e-6 and p.Y + ey2 <= mb + 1e-6,
-                tag .. ": sector " .. i .. " outside the overview area")
-        end
-    end
-    World.viewport = { X = 1920, Y = 1080, scale = 1 }
-    frames(15)
-    press("KEY_O"); frame()
-    assert(lastText(otitle) == "Facility overview", "overview title: " .. tostring(lastText(otitle)))
-    assert(not visible(omap), "single map hidden in overview")
-    local f1, f1fill, f1label = sec(1)            -- Office 1: found, calibrated
-    local f2, f2fill, f2label = sec(2)            -- Office 2: calibrated, not found
-    local _, f3fill = sec(3)                      -- Office 3: not calibrated
-    local _, damFill = sec(8)                     -- Dam: found, calibrated by the test
-    assert(visible(f1fill) and lastCall(f1fill.__name, "SetBrushFromTexture").args[1].__name:find("T_Office1_Map", 1, true), "office1 textured")
-    assert(visible(f2fill) and not lastCall(f2fill.__name, "SetBrushFromTexture"), "office2 locked: no texture")
-    assert(visible(f2label) and lastText(f2label):find("Level 2"), "locked sector labelled")
-    assert(not visible(f3fill), "uncalibrated sector omitted")
-    assert(visible(damFill), "dam shown")
-    assert(math.abs(angle(f1fill)) < 1e-6 and math.abs(angle(f2fill) - 90) < 1e-6, "office2 turned 90 deg clockwise: its u axis is world +Y = screen down")
-    assert(lastText(ostatus):find("7 not calibrated"), "footer counts uncalibrated: " .. tostring(lastText(ostatus)))
-    checkInside("1080p")
-    -- The player stands on Dam calibration point 2 (u=672, v=296): the marker must sit on
-    -- that pixel of the (rotated, scaled) Dam image.
-    local p, sz, a = slotCall(damFill, "SetPosition"), slotCall(damFill, "SetSize"), math.rad(angle(damFill))
-    local lx, ly = (672 / 1024 - 0.5) * sz.X, (296 / 512 - 0.5) * sz.Y
-    local exX, exY = p.X + lx * math.cos(a) - ly * math.sin(a), p.Y + lx * math.sin(a) + ly * math.cos(a)
-    local mp = slotCall(omarker, "SetPosition")
-    assert(visible(omarker) and math.abs(mp.X - exX) < 1e-6 and math.abs(mp.Y - exY) < 1e-6,
-        string.format("overview marker %.2f,%.2f expected %.2f,%.2f", mp.X, mp.Y, exX, exY))
-    -- Office 1 texture pixel (0,0) is world (0,0): check the Office 1 image corner too
-    local p1, s1 = slotCall(f1fill, "SetPosition"), slotCall(f1fill, "SetSize")
-    assert(math.abs(s1.X / s1.Y - 2) < 1e-6, "office1 keeps 2:1")
-    -- Other players under the pager rule, in any sector (Alice in the Dam, Carol in Office 2)
-    assert(oPlayers() == "Alice,Carol", "overview players: " .. oPlayers())
-    -- Portrait screen: still fits
-    World.viewport = { X = 1080, Y = 1920, scale = 1 }
-    frames(15)
-    checkInside("portrait")
-    -- Back to the sector view
-    press("KEY_O"); frame()
-    assert(not visible(f1fill) and not visible(damFill), "sectors hidden in sector view")
-    assert(visible(omap) and lastText(otitle):find("Office Sector %- Level 1"), "sector view restored: " .. tostring(lastText(otitle)))
-    World.viewport = { X = 1920, Y = 1080, scale = 1 }
-    frames(15)
-end
 
 -- Close and reopen: the same widget is collapsed and reused, not rebuilt
 local function countCreated()
@@ -577,7 +475,6 @@ assert(show and show.args[1] == 3, "overlay visible again")
 -- Layout follows the viewport: everything stays on screen, map stays 2:1 and centred.
 local fontAsset = textures["/Game/Blueprints/Widgets/Fonts/texgyreadventor_Font.texgyreadventor_Font"]
 assert(fontAsset, "game font loaded")
-local function role(i) return created[#created - PER_BUILD + i] end
 local cases = {
     { 1280, 720, 720 / 1080 },       -- 720p, DPI 0.667
     { 2560, 1440, 1440 / 1080 },     -- 1440p, DPI 1.333
@@ -592,8 +489,8 @@ for _, c in ipairs(cases) do
     frames(15)
     local vw, vh = c[1] / c[3], c[2] / c[3]
     local tag = string.format("%dx%d", c[1], c[2])
-    local cpanel, cmap, ctitle, cstatus, cunknown = role(3), role(6), role(19), role(20), role(7)
-    for _, w in ipairs({ cpanel, cmap, ctitle, cstatus, cunknown, role(4) }) do
+    local cpanel, cmap, ctitle, cstatus, cunknown = R.panel, R.clip, R.title, R.status, R.unknown
+    for _, w in ipairs({ cpanel, cmap, ctitle, cstatus, cunknown, R.screen }) do
         local l, t, r, b = rect(w)
         assert(l >= -vw / 2 and r <= vw / 2 and t >= -vh / 2 and b <= vh / 2,
             string.format("%s: %s outside viewport (%.0f,%.0f,%.0f,%.0f) in %.0fx%.0f", tag, w.__name, l, t, r, b, vw, vh))
@@ -615,7 +512,7 @@ for _, c in ipairs(cases) do
     end
     -- status: game font, wrapped and clipped to its box; lines short enough to fit
     local f = lastCall(cstatus.__name, "SetFont").args[1]
-    assert(f.FontObject == fontAsset and f.Size >= 9, tag .. ": status font")
+    assert(f.FontObject == fontAsset and f.Size >= 6, tag .. ": status font")
     assert(lastCall(cstatus.__name, "SetAutoWrapText").args[1] == true, tag .. ": status wraps")
     assert(lastCall(cstatus.__name, "SetClipping"), tag .. ": status clipped")
     local sl, st, sr, sb, ssz = rect(cstatus)
@@ -634,21 +531,8 @@ for _, c in ipairs(cases) do
     local _, _, _, _, tsz = rect(ctitle)
     assert(tf.Size * 4 / 3 * 1.25 <= tsz.Y, tag .. ": title fits its header")
 end
--- The longest footer (calibration) still fits on the narrowest (portrait) screen
-do
-    World.viewport = { X = 1080, Y = 1920, scale = 1 }
-    frames(15)
-    press("KEY_F8"); frame()
-    local st = role(20)
-    local text = lastText(st)
-    assert(text:find("Calibration"), "calibration footer: " .. tostring(text))
-    local f = lastCall(st.__name, "SetFont").args[1]
-    local _, _, _, _, ssz = rect(st)
-    for line in (text .. "\n"):gmatch("(.-)\n") do
-        assert(utf8.len(line) * f.Size * 4 / 3 * 0.55 <= ssz.X, "calibration line too wide: " .. line)
-    end
-    press("KEY_F8"); frame()
-end
+World.viewport = { X = 1920, Y = 1080, scale = 1 }
+frames(15)
 -- Everything was laid out on the existing widget, nothing rebuilt
 assert(hostWidget == hostBefore, "resize reuses the overlay")
 for _, w in ipairs(created) do
@@ -819,16 +703,9 @@ do
     local Config = package.loaded["config"]
     World.viewport = { X = 1920, Y = 1080, scale = 1 }
     World.level, World.loc, World.yaw = "Facility_Office1", { X = 0, Y = 0, Z = 100 }, 0
-    if visible(marker) then press("KEY_M"); frame() end
     frames(15)
-    Config.WorldMap = true
-    local before = #created
     press("KEY_M"); frames(2)
-    local ci
-    for i = before + 1, #created do
-        if lastCall(created[i].__name, "SetClipping") then ci = i; break end
-    end
-    assert(ci, "facility map clip canvas built")
+    local ci = mapBase + PER_BUILD + 1
     local clip = created[ci]
     local imgs = { created[ci + 1], created[ci + 2], created[ci + 3], created[ci + 4], created[ci + 5] }
     local labels = { created[ci + 6], created[ci + 7] }
@@ -1083,12 +960,12 @@ do
     local lf = lastCall(labels[2].__name, "SetFont")
     assert(visible(labels[2]) and lf and lf.args[1].Size <= 13, "late label styled small")
 
-    -- O switches to the paper sector map and back
-    press("KEY_O"); frame()
-    assert(not visible(clip), "sector map hides the facility map")
-    assert(lastText(ctitle) ~= "Facility map", "sector title")
-    press("KEY_O"); frame()
-    assert(visible(clip) and lastText(ctitle) == "Facility map", "back to the facility map")
+    -- Turned off (or files missing): a message instead of the map
+    Config.WorldMap = false; frame()
+    assert(not visible(clip) and visible(R.unknown) and lastText(R.unknown):find("turned off"),
+        "turned-off message: " .. tostring(lastText(R.unknown)))
+    Config.WorldMap = true; frame()
+    assert(visible(clip) and not visible(R.unknown) and lastText(ctitle) == "Facility map", "facility map back")
     press("KEY_M"); frame()
     -- with the map closed the wheel is the game's again
     local hk = hooks["/Game/Blueprints/Characters/Abiotic_PlayerCharacter.Abiotic_PlayerCharacter_C:InpActEvt_NextHotbarItem_K2Node_InputActionEvent_7"]

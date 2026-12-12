@@ -3,35 +3,31 @@ local Config = {}
 
 -- Hotkeys (names from UE4SS's Key table, e.g. "M", "F8", "PAGE_UP").
 Config.Keys = {
-    Toggle      = "M",        -- show / hide the map overlay
-    NextMap     = "PAGE_DOWN",-- while open: browse to the next found map
-    PrevMap     = "PAGE_UP",  -- while open: browse to the previous found map
-    FollowMe    = "HOME",     -- while open: jump back to the sector you are in
-    Overview    = "O",        -- while open: switch facility map <-> paper map of the sector
-    Nameplates  = "F7",       -- show / hide other players' names above their heads
-    Calibrate   = "F8",       -- while open: toggle calibration mode
-    Record      = "RETURN",   -- calibration: record "I am standing here" point
-    ClearPoints = "DEL",      -- calibration: delete this map's points; facility map: remove the nearest waypoint (Ctrl: all)
-    Waypoint    = "P",        -- facility map: add a waypoint at the view centre (you, unless panned)
+    Toggle         = "M",         -- show / hide the map
+    ZoomIn         = "PAGE_UP",   -- while open: zoom in (also the mouse wheel)
+    ZoomOut        = "PAGE_DOWN", -- while open: zoom out
+    Centre         = "HOME",      -- while open: centre the map on you again after panning
+    Waypoint       = "P",         -- while open: add a waypoint at the view centre (you, unless panned)
+    RemoveWaypoint = "DEL",       -- while open: remove the waypoint nearest the view centre (Ctrl: all)
+    Nameplates     = "F7",        -- show / hide other players' names above their heads
     Debug       = "F9",       -- with Ctrl: write diagnostics to UE4SS.log
 }
 
--- Fog of war: only show a sector's map once its paper map (pamphlet) has been
--- picked up. The game records picked-up maps in
--- Abiotic_CharacterProgressionComponent_C.CurrentMaps (the Journal's map tab).
+-- Fog of war: a sector counts as found once its paper map (pamphlet) has been
+-- picked up; found sectors show on the facility map. The game records
+-- picked-up maps in Abiotic_CharacterProgressionComponent_C.CurrentMaps (the
+-- Journal's map tab). false = every sector counts as found.
 Config.RequireMapItem = true
 
 -- Facility map: one seamless, north-up map of the whole facility drawn from
--- the level geometry (worldmap/*.png). It opens first; O switches to the
--- game's paper map of your sector. PgUp/PgDn zoom, arrows pan, Home recentres.
+-- the level geometry (worldmap/*.png). PgUp/PgDn zoom, arrows pan, Home recentres.
 Config.WorldMap = true
-Config.DefaultView = "world"       -- "world" or "sector" (paper map)
 -- Which areas it shows: "visited" = sectors whose map you found plus levels
 -- you have walked through (saved in visited.lua); "found" = found maps only;
 -- "all" = everything.
 Config.WorldMapReveal = "visited"
 Config.WorldMapSpan = 12000         -- initial zoom: world units (cm) across the map
-Config.MouseWheelZoom = true        -- wheel zooms the open map (flips paper maps); your hotbar slot is put back
+Config.MouseWheelZoom = true        -- wheel zooms the open map; your hotbar slot is put back
 Config.WorldMapTram = true          -- draw tram tracks and stations near revealed areas
 Config.WorldMapButtons = true       -- mark weather stop, vehicle and cart recall buttons in revealed areas
 Config.WorldMapKeypads = true       -- mark keypads (clearance class and the Keypad Hacker that opens them) in revealed areas
@@ -41,7 +37,7 @@ Config.WorldMapButtonLabelSpan = 9000  -- recall and keypad names show when the 
 Config.WorldMapBed = true
 Config.BedIcon = "/Game/Textures/GUI/Icons/icon_bed.icon_bed"
 
--- Overlay layout. The map keeps the textures' 2:1 aspect and is fitted to the
+-- Overlay layout. The map has a 2:1 aspect and is fitted to the
 -- viewport (in Slate units, so it follows the game's DPI scaling) inside a
 -- safe margin. SafeMargin is a fraction of the shorter screen side; MapScale
 -- (0.3 - 1.0) shrinks the map below the largest size that fits.
@@ -54,7 +50,7 @@ Config.BackgroundOpacity = 0.55
 Config.MarkerSize = 44          -- largest marker size; it shrinks with the map
 Config.MarkerColor = { R = 1.0, G = 0.15, B = 0.1, A = 1.0 }
 
--- Other players: an arrow and name per other player in the sector being shown.
+-- Other players: an arrow and name per other player on the map.
 Config.ShowOtherPlayers = true
 Config.OtherPlayerColor = { R = 0.25, G = 1.0, B = 0.55, A = 1.0 }
 -- Pager rule: "both" = you and the other player must carry a pager item,
@@ -101,20 +97,19 @@ Config.HostWidget = "/Game/Blueprints/Widgets/Trading/W_TraderItem_Entry_Blank.W
 -- Disc used to draw the position markers (teardrop: disc + pointed tip).
 Config.MarkerTexture = "/Game/Textures/GUI/Icons/icon_objective_circle.icon_objective_circle"
 
--- Map pamphlet rows, from the game's DT_MapPamphlets data table (FJournalMap:
--- Sector, AssociatedLevel, MapImage). Texture paths are the game's own assets,
--- loaded at runtime; no image files are shipped.
+-- Map pamphlet rows, from the game's DT_MapPamphlets data table (FJournalMap
+-- row names and sector names). Picking one up reveals its sector.
 Config.Maps = {
-    { Row = "Map_Office1",   Name = "Office Sector - Level 1",      Texture = "/Game/Models/Environment/Facility/T_Office1_Map.T_Office1_Map" },
-    { Row = "Map_Office2",   Name = "Office Sector - Level 2",      Texture = "/Game/Models/Environment/Facility/T_Office2_Map.T_Office2_Map" },
-    { Row = "Map_Office3",   Name = "Office Sector - Level 3",      Texture = "/Game/Models/Environment/Facility/T_Office3_Map.T_Office3_Map" },
-    { Row = "Map_MF",        Name = "Manufacturing West",           Texture = "/Game/Models/Environment/Facility/Map_MF.Map_MF" },
-    { Row = "Map_Pens",      Name = "Cascade Labs - Wildlife Pens", Texture = "/Game/Models/Environment/Facility/Map_Pens.Map_Pens" },
-    { Row = "Map_Lab",       Name = "Cascade Labs - Primary Containment", Texture = "/Game/Models/Environment/Facility/Map_Labs.Map_Labs" },
-    { Row = "Map_Security",  Name = "Defense Sector",               Texture = "/Game/Models/Environment/Facility/Map_Security.Map_Security" },
-    { Row = "Map_Dam",       Name = "Hydroplant / Cascade Reservoir", Texture = "/Game/Models/Environment/Facility/Map_Dam.Map_Dam" },
-    { Row = "Map_Reactors",  Name = "Cascade Reactors",             Texture = "/Game/Models/Environment/Facility/Map_Reactor.Map_Reactor" },
-    { Row = "Map_Residence", Name = "The Residences",               Texture = "/Game/Models/Environment/Facility/Map_ResidenceTerribleMap.Map_ResidenceTerribleMap" },
+    { Row = "Map_Office1",   Name = "Office Sector - Level 1" },
+    { Row = "Map_Office2",   Name = "Office Sector - Level 2" },
+    { Row = "Map_Office3",   Name = "Office Sector - Level 3" },
+    { Row = "Map_MF",        Name = "Manufacturing West" },
+    { Row = "Map_Pens",      Name = "Cascade Labs - Wildlife Pens" },
+    { Row = "Map_Lab",       Name = "Cascade Labs - Primary Containment" },
+    { Row = "Map_Security",  Name = "Defense Sector" },
+    { Row = "Map_Dam",       Name = "Hydroplant / Cascade Reservoir" },
+    { Row = "Map_Reactors",  Name = "Cascade Reactors" },
+    { Row = "Map_Residence", Name = "The Residences" },
 }
 
 -- Which map belongs to the streamed level the player is standing in.
@@ -134,8 +129,5 @@ Config.LevelToMap = {
     { "Facility_Plant",       "Map_Reactors" },
     { "Facility_Residence",   "Map_Residence" },
 }
-
--- Map texture pixel space used by calibration points (all game maps are 1024x512).
-Config.TextureSize = { X = 1024, Y = 512 }
 
 return Config
