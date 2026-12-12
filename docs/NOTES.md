@@ -181,3 +181,7 @@ UE4SS registers its Lua LoadMap pre/post callbacks in `LuaMod::on_program_start`
 
 - `install.sh` sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. `--mod-only` applies it too.
 - AbioticMap no longer calls `RegisterLoadMapPostHook`. It notices a new world when the cached local PlayerController becomes invalid, then drops its widget and per-world state.
+
+## Crash right after joining a server: the game's own (not the mod)
+
+"Fatal error!" about a second after the loading screen hides when joining a dedicated server (seen 2026-12-11 and twice on 2026-12-12, about 1 in 4 joins). All three dumps: `EXCEPTION_ACCESS_VIOLATION writing 0x18` at the same place, `AbioticFactor-Win64-Shipping.exe+442d40c`, with `EOSSDK-Win64-Shipping.dll` frames on the stack and no UE4SS or Lua frames. The log line before it is always `FOnlineSessionEOS::StartLobbySearch ... LobbySearch_Find not successful ... EOS_NotFound`. The 2026-12-11 dump has no UE4SS.dll loaded at all, so the game crashes this way without UE4SS. Rejoining works.
