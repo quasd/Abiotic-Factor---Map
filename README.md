@@ -1,3 +1,104 @@
-# Abiotic Factor map mod
+# Abiotic Factor map mod (AbioticMap)
 
-In-game 2D map overlay (UE4SS) with fog of war revealed by sector paper maps.
+An in-game 2D map overlay for Abiotic Factor, built as a UE4SS Lua mod:
+
+- **M** shows or hides the map of the sector you are in. A red arrow marks your position and the way you're facing.
+- **Fog of war:** a sector's map appears only after you have picked up that sector's paper map. The mod reads the game's own replicated collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
+- The mod draws the game's own map textures and icons. It ships no third-party images.
+
+Status: built and unit-tested offline (mocked UE4SS API). **Not yet verified in game.**
+Marker accuracy needs a short per-sector calibration in game, described below.
+
+## Install
+
+Requirements: Steam, Abiotic Factor on Proton, `curl`, `unzip` and `sha256sum`.
+
+```bash
+./install.sh --dry-run     # prints every file and command, changes nothing
+./install.sh               # installs UE4SS v3.0.1-553-gc68f4f7 + AbioticMap
+```
+
+The installer:
+
+1. Downloads `UE4SS_v3.0.1-553-gc68f4f7.zip` from the UE4SS GitHub "experimental" release into
+   `~/.cache/abiotic-factor-map/`. It checks the sha256 (`2475bd35…974b495f`).
+   To use a local copy instead, pass `--ue4ss-zip FILE`.
+2. Copies `dwmapi.dll` and `ue4ss/` into
+   `~/.local/share/Steam/steamapps/common/AbioticFactor/AbioticFactor/Binaries/Win64/`.
+   To use another folder, pass `--game-dir DIR`.
+3. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
+4. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. An existing `calibration_user.lua` is never overwritten.
+5. Writes `ue4ss/abiotic-map-install-manifest.txt`, which uninstall uses.
+
+The installer refuses to run while the game is running. It also stops if a `dwmapi.dll` or `ue4ss/` exists that it didn't install. With `--force` it installs anyway: it first backs up every file it would overwrite as `*.abiotic-map-backup`, and uninstall restores those files.
+
+**Steam launch option (manual step).** The script never changes Steam settings. Open Steam → Abiotic Factor → Properties → Launch Options and add `WINEDLLOVERRIDES="dwmapi=n,b"` at the front:
+
+```
+WINEDLLOVERRIDES="dwmapi=n,b" LD_PRELOAD="" DRI_PRIME=1 DXVK_ASYNC=1 mangohud %command%
+```
+
+**Updating only the mod** after a `git pull`: `./install.sh --mod-only`
+
+## Uninstall
+
+```bash
+./install.sh --uninstall --dry-run   # show what would be removed
+./install.sh --uninstall
+```
+
+Your `calibration_user.lua`, if any, is saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
+
+## Keys
+
+| Key | When | Action |
+|---|---|---|
+| `M` | any time | show / hide the map |
+| `Page Down` / `Page Up` | map open | browse the maps you have found |
+| `Home` | map open | go back to the map of the sector you are in |
+| `F8` | map open | calibration mode on / off |
+| arrows (Shift = 1 px, Ctrl = 40 px, plain = 8 px) | calibration | move the yellow cursor |
+| `Enter` | calibration | record "I am standing at the cursor" |
+| `Del` | calibration | delete this map's points |
+| `Ctrl+F9` | any time | write diagnostics to `ue4ss/UE4SS.log` |
+
+Keys, size, opacity and colours can be changed in `mod/AbioticMap/Scripts/config.lua`. Run `--mod-only` afterwards. If `M` clashes with a game binding, change `Config.Keys.Toggle`.
+
+## Calibration (once per sector)
+
+Each paper map is a top-down picture with its own scale, rotation and offset, so the mod needs a world→map transform for each sector. It fits a similarity transform (scale + rotation + translation) by least squares from at least 2 points. More points, spread far apart, give a better fit.
+
+1. Stand on a spot you can recognise on the paper map, such as a room corner, a door or a stair landing.
+2. Press `M`, then `F8`. Move the yellow cursor onto that spot on the map and press `Enter`.
+3. Walk to a second spot far from the first and repeat. With 2 points the arrow starts to follow you. Add 3–5 more to improve the fit; the status line shows the error (RMS, in pixels).
+4. Repeat for each sector. Points are saved immediately to
+   `…/Win64/ue4ss/Mods/AbioticMap/calibration_user.lua`.
+
+Please send that file back so the points can go into `calibration_defaults.lua` for everyone.
+A point is recorded only when the map on screen is the sector the mod detects you in. This guards against browsing to another map and recording on it by mistake.
+
+## How it works (and why this design)
+
+- **Drawing: runtime UMG from Lua.** The overlay is a normal UE widget. The mod creates a tiny existing game widget blueprint (`W_TraderItem_Entry_Blank`), replaces its root with a `CanvasPanel` built at runtime (background, map `Image`, marker `Image`, `TextBlock`s), and adds it to the viewport.
+  - Rejected: UE4SS's ImGui GUI, because it opens a separate debug window rather than drawing over the game.
+  - Rejected: a C++ UE4SS mod, because it needs an MSVC toolchain this machine doesn't have.
+  - Rejected: a custom-cooked widget pak, because it needs the UE editor.
+
+  Runtime UMG needs only Lua and the game's own assets.
+- **Map data:** `DT_MapPamphlets` (row struct `FJournalMap`) links each sector to its texture (`/Game/Models/Environment/Facility/…`, 1024×512). `Map_Containment` reuses the Office 1 texture in the game data, so containment levels use the Labs map instead.
+- **Fog:** the replicated `Abiotic_CharacterProgressionComponent_C.CurrentMaps` holds the row names of maps you've picked up. Because it is replicated, it is also correct on multiplayer clients.
+- **Sector detection:** the mod looks at the floor component under the player, falling back to a short downward line trace. The streaming sub-level it belongs to (`/Game/Maps/Facility_Office2…`) is mapped by prefix (`Config.LevelToMap`). Floor that belongs to the persistent `Facility` level keeps the last sector.
+- **Marker:** the player's location goes through the calibrated transform, and the arrow is rotated by control yaw + map rotation. When you are outside the picture, the arrow is clamped to the edge and drawn faded.
+
+Research notes, class names and asset paths are in [docs/NOTES.md](docs/NOTES.md).
+
+## Development
+
+```bash
+tests/run.sh          # Lua unit tests + mocked-UE4SS tests + syntax checks (needs lua5.4)
+tools/extract_maps.sh /path/to/retoc   # optional: extract DT + map textures to tools/out/ (gitignored)
+```
+
+## What still needs testing in game
+
+See the checklist in [docs/NOTES.md](docs/NOTES.md#in-game-test-checklist).
