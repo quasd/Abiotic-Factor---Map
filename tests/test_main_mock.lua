@@ -320,10 +320,10 @@ RegisterKeyBind = function(k, a, b)
     assert(not binds[id], "duplicate keybind " .. id)
     binds[id] = fn
 end
-local hooks = {}
-RegisterHook = function(name, fn)
+local hooks, postHooks = {}, {}
+RegisterHook = function(name, fn, post)
     assert(not hooks[name], "hooked twice: " .. name)
-    hooks[name] = fn
+    hooks[name], postHooks[name] = fn, post
 end
 LoopAsync = function(ms, fn) loops[#loops + 1] = fn end
 ExecuteInGameThread = function(fn) gameQueue[#gameQueue + 1] = fn end
@@ -1645,6 +1645,23 @@ do
     for _, l in ipairs(printed) do if l:find("active: q_main,q_sub", 1, true) then logged = true end end
     assert(logged, "active quests logged")
     press("KEY_M"); frame()
+end
+
+-- Sky light watch: logs the game's environment FX updates
+do
+    local name = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:UpdateToNewEnvironmentFX"
+    assert(hooks[name] and postHooks[name], "sky watch hooked")
+    local light = { IsVisible = function() return true end, Intensity = 0.2 }
+    local pc = { HasDynamicSkyboxActive = false, Global_SkyLight = { LightComponent = light } }
+    local ctx = { get = function() return pc end }
+    hooks[name](ctx)
+    pc.HasDynamicSkyboxActive, light.IsVisible = true, function() return false end
+    postHooks[name](ctx)
+    local logged
+    for _, l in ipairs(printed) do
+        if l:find("env fx #1 dynSky=false visible=true cube=none int=0.200 -> dynSky=true visible=false", 1, true) then logged = true end
+    end
+    assert(logged, "sky watch logs the change")
 end
 
 -- No refresh errors were logged

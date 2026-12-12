@@ -147,6 +147,9 @@ Config.UpdateIntervalMs = 33
 -- the mod itself took in them ("hitch: ~80 ms frame (mod 2 ms; area ...)").
 Config.HitchLogMs = 50
 
+-- Diagnostic: log the game's sky light changes on area switches (UE4SS.log, "sky ...").
+Config.LogSkyLight = true
+
 -- UMG host: UE4SS Lua cannot create a native UUserWidget (the class is
 -- abstract), so we instantiate this tiny game widget blueprint (an empty
 -- AbioticWidget containing one Spacer) and swap its root for our own canvas.

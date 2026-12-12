@@ -3399,6 +3399,70 @@ local function QueueExplore(step)
     end)
 end
 
+-- Sky light watch (diagnostic, Config.LogSkyLight). Area changes stall 100-200 ms when
+-- the game recreates the sky light ("Forcing update for all mesh draw commands:
+-- Disable SkyLight / Enable SkyLight" in the game log). The player controller's
+-- UpdateToNewEnvironmentFX sets its visibility (not HasDynamicSkyboxActive) and its
+-- cubemap. Logs those calls; the hooks fire only on FX changes, not every frame.
+State.Sky = { pc = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:UpdateToNewEnvironmentFX",
+    hooked = false, tries = 0, lines = 0, dropped = 0, window = 0, calls = 0 }
+
+function State.Sky.Log(fmt, ...)
+    local now = os.clock()
+    if now - State.Sky.window > 60 then
+        if State.Sky.dropped > 0 then Log("sky: %d lines skipped", State.Sky.dropped) end
+        State.Sky.window, State.Sky.lines, State.Sky.dropped = now, 0, 0
+    end
+    if State.Sky.lines >= 40 then State.Sky.dropped = State.Sky.dropped + 1 return end
+    State.Sky.lines = State.Sky.lines + 1
+    Log("sky %.3f: " .. fmt, now, ...)
+end
+
+function State.Sky.State(pc)
+    local s = {}
+    pcall(function() s.flag = pc.HasDynamicSkyboxActive end)
+    pcall(function()
+        local c = pc.Global_SkyLight.LightComponent
+        s.vis = c:IsVisible()
+        s.cube = c.Cubemap and Valid(c.Cubemap) and c.Cubemap:GetFName():ToString() or "none"
+        s.int = c.Intensity
+    end)
+    return s
+end
+
+function State.Sky.Str(s)
+    return string.format("dynSky=%s visible=%s cube=%s int=%s", tostring(s.flag), tostring(s.vis),
+        tostring(s.cube), s.int and string.format("%.3f", s.int) or "?")
+end
+
+function State.Sky.Hook()
+    if State.Sky.hooked or State.Sky.tries >= 5 or Config.LogSkyLight ~= true or not GetLocalPC() then return end
+    State.Sky.tries = State.Sky.tries + 1
+    local ok, err = pcall(RegisterHook, State.Sky.pc, function(ctx)
+        State.Sky.calls = State.Sky.calls + 1
+        local s = State.Sky.State(ctx:get())
+        -- no post-hook since the last call: log the state this call starts from
+        if State.Sky.before then State.Sky.Log("env fx #%d starts at %s", State.Sky.calls, State.Sky.Str(s)) end
+        State.Sky.before = s
+    end, function(ctx)
+        local s = State.Sky.State(ctx:get())
+        local b = State.Sky.before or {}
+        State.Sky.before = nil
+        State.Sky.Log("env fx #%d %s -> %s", State.Sky.calls, State.Sky.Str(b), State.Sky.Str(s))
+    end)
+    local ok2, err2 = pcall(RegisterHook, "/Script/Engine.SkyLightComponent:SetCubemap", function(ctx, cube)
+        local c = ctx:get()
+        local new = "?"
+        pcall(function() local o = cube:get(); new = o and Valid(o) and o:GetFName():ToString() or "none" end)
+        local cur = "?"
+        pcall(function() cur = c.Cubemap and Valid(c.Cubemap) and c.Cubemap:GetFName():ToString() or "none" end)
+        if new ~= cur then State.Sky.Log("SetCubemap %s -> %s", cur, new) end
+    end)
+    State.Sky.hooked = ok
+    Log("sky watch: %s; SetCubemap %s", ok and "hooked UpdateToNewEnvironmentFX" or ("cannot hook: " .. tostring(err)),
+        ok2 and "hooked" or tostring(err2))
+end
+
 local function StartLoop()
     if State.loopStarted then return end
     State.loopStarted = true
@@ -3421,6 +3485,9 @@ local function StartLoop()
         end
         if not State.engineSet and (n - 1) % every == 0 then
             ExecuteInGameThread(function() State.Timed("engine settings", State.ApplyEngineSettings) end)
+        end
+        if not State.Sky.hooked and State.Sky.tries < 5 and Config.LogSkyLight == true and (n - 1) % every == 0 then
+            ExecuteInGameThread(State.Sky.Hook)
         end
         if State.visible then QueueRefresh()
         else
