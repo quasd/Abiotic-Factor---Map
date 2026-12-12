@@ -692,7 +692,7 @@ local function ApplyLayout(ui, L)
     SetWrap(ui.status, L.statusW)
     if ui.world then
         SetBox(ui.world.clipSlot, L.mapW, L.mapH, 0, L.mapY)
-        ui.world.labelSize = nil   -- restyle labels on the next refresh
+        for _, lb in ipairs(ui.world.labels) do lb.size = nil end   -- restyle labels on the next refresh
     end
     ui.statusText, ui.statusSize = nil, nil   -- restyle on the next SetStatus
 end
@@ -1293,12 +1293,15 @@ local function RefreshWorld(ui, pawn)
         local x, y = (lb.u - cu) * k, (lb.v - cv) * k
         local on = IsRevealed(lb.row) and math.abs(x) < halfW - 40 and math.abs(y) < halfH - 10
         if on then
-            if w.labelSize ~= size then StyleText(lb.tb, size, true, Style.Title) end
+            -- styled per label: a label first shown later (pan, zoom, new map) needs it too
+            if lb.size ~= size then
+                StyleText(lb.tb, size, true, Style.Title)
+                lb.size = size
+            end
             lb.slot:SetPosition({ X = x, Y = y })
         end
         Show(lb.tb, on)
     end
-    w.labelSize = size
 
     -- The player: at the centre unless the view is panned (then clamped, dimmed).
     local mx, my = -State.panU * k, -State.panV * k

@@ -786,6 +786,14 @@ do
     end
     assert(st and st:find("3 of 3 areas mapped"), "status: " .. tostring(st))
 
+    -- A label first shown later (its map found now) still gets the small font
+    assert(not lastCall(labels[2].__name, "SetFont"), "hidden label not styled yet")
+    World.maps[#World.maps + 1] = "Map_Office2"
+    World.level, World.loc = "Facility_Office1", { X = 0, Y = 0, Z = 100 }
+    frames(15)
+    local lf = lastCall(labels[2].__name, "SetFont")
+    assert(visible(labels[2]) and lf and lf.args[1].Size <= 13, "late label styled small")
+
     -- O switches to the paper sector map and back
     press("KEY_O"); frame()
     assert(not visible(clip), "sector map hides the facility map")
