@@ -62,14 +62,19 @@ Config.PagerItems = { "trinket_friendfinder", "watch_employeelocator" }
 -- Inventories searched for a pager item (properties of Abiotic_PlayerCharacter_C).
 Config.PagerInventories = { "CharacterEquipSlotInventory", "CharacterHotbarInventory", "CharacterInventory" }
 
--- Nameplates: other players' names above their heads in the 3D view (drawn
--- in the overlay, hidden while the map is open). F7 toggles them in game.
+-- Nameplates: other players' names above their heads in the 3D view (hidden
+-- while the map is open). F7 toggles them in game.
 Config.ShowNameplates = true
 -- true (default) = always show nameplates in the 3D view, pager or not;
 -- false = same pager rule as the map markers (Config.RequirePager).
 Config.NameplatesIgnorePager = true
 Config.NameplateColor = { R = 0.85, G = 1.0, B = 0.9, A = 1.0 }
 Config.NameplateScale = 1.0          -- font size multiplier
+Config.NameplateOutline = 1          -- dark outline around the letters (0 = none)
+-- "engine" (default): name tags drawn by the engine, attached to the player,
+-- so they follow movement smoothly; "overlay": names placed by the mod about
+-- 30 times per second (the older way, used automatically if "engine" fails).
+Config.NameplateMode = "engine"
 -- Names are shown at any distance: full opacity up to NameplateFadeStart, then
 -- dimming to NameplateFarOpacity at NameplateMaxDistance and staying there.
 -- NameplateFarOpacity = 0 hides names from NameplateMaxDistance on.

@@ -207,6 +207,7 @@ local known = {
     ["/Script/UMG.CanvasPanel"] = MockObj("Class /Script/UMG.CanvasPanel", { __cls = "CanvasPanel" }),
     ["/Script/UMG.Image"] = MockObj("Class /Script/UMG.Image", { __cls = "Image" }),
     ["/Script/UMG.TextBlock"] = MockObj("Class /Script/UMG.TextBlock", { __cls = "TextBlock" }),
+    ["/Script/UMG.WidgetComponent"] = MockObj("Class /Script/UMG.WidgetComponent"),
     ["/Game/Blueprints/Characters/Abiotic_CharacterProgressionComponent.Abiotic_CharacterProgressionComponent_C"] = MockObj("Class Prog"),
 }
 local loadable = {}   -- assets that only exist after LoadAsset
@@ -749,6 +750,67 @@ do
     assert(not plateVisible(), "toggled off")
     press("KEY_F7"); frames(3)
     assert(plateVisible(), "toggled on")
+    -- All of the above ran on the overlay: the mock pawns cannot take components
+    local fellBack = false
+    for _, l in ipairs(printed) do if l:find("engine-drawn tags unusable", 1, true) then fellBack = true end end
+    assert(fellBack, "engine tags failing falls back to the overlay (logged)")
+
+    -- Engine-drawn tags: a screen-space WidgetComponent on each player's capsule
+    local comps = {}
+    for _, o in ipairs(others) do
+        rawset(o, "AddComponentByClass", function(self, cls, manual, xf, deferred)
+            record(self.__name, "AddComponentByClass", cls, manual, xf, deferred)
+            local c = MockObj("WidgetComponent_" .. #comps + 1 .. "_" .. self.__name:match("[^.]+$"))
+            comps[#comps + 1] = c
+            return c
+        end)
+    end
+    Config.NameplateMode = "overlay"; frames(2)
+    Config.NameplateMode = "engine"
+    camState.loc = { X = -4500, Y = 7000, Z = 100 }
+    frames(20)
+    assert(not plateVisible(), "overlay hidden when the engine draws the tags")
+    -- Alice, and Carol (pager, far ahead: the engine hides tags that are off screen)
+    assert(#comps == 2, "tags for Alice and Carol: " .. #comps)
+    local c
+    for _, x in ipairs(comps) do if x.__name:find("Alice") then c = x end end
+    assert(c, "Alice has a tag")
+    local add = lastCall("Abiotic_PlayerCharacter_C /Game/Maps/Facility.Facility:PersistentLevel.Alice", "AddComponentByClass")
+    assert(add and add.args[2] == false and add.args[3].Translation.Z == 113, "attached to the capsule at head height")
+    assert(lastCall(c.__name, "SetWidgetSpace").args[1] == 1, "screen space")
+    assert(lastCall(c.__name, "SetDrawAtDesiredSize").args[1] == true, "desired size")
+    local pv = lastCall(c.__name, "SetPivot").args[1]
+    assert(pv.X == 0.5 and pv.Y == 1, "pivot bottom centre")
+    local tagHost = lastCall(c.__name, "SetWidget").args[1]
+    local tagText = tagHost.WidgetTree.RootWidget
+    assert(lastText(tagText) == "Alice" and visible(tagText), "tag shows Alice")
+    assert(lastCall(tagText.__name, "SetRenderOpacity").args[1] > 0.95, "close tag opaque")
+    assert(lastCall(tagText.__name, "SetClipping").args[1] == 0, "tag not clipped (outline intact)")
+    local f = lastCall(tagText.__name, "SetFont").args[1]
+    assert(f.OutlineSettings and f.OutlineSettings.OutlineSize == 1, "tag outlined")
+    assert(lastCall(tagText.__name, "SetPosition") == nil, "the engine places the tag, not the mod")
+    -- walls dim it, distance shrinks it, the map hides it
+    World.wall = true; frames(20)
+    local op = lastCall(tagText.__name, "SetRenderOpacity").args[1]
+    assert(math.abs(op - 0.45) < 0.03, "occluded tag dimmed: " .. op)
+    World.wall = false; frames(20)
+    local near = lastCall(tagText.__name, "SetFont").args[1].Size
+    camState.loc = { X = -4000 - 7000, Y = 7000, Z = 113 }; frames(20)
+    local far = lastCall(tagText.__name, "SetFont").args[1].Size
+    assert(far < near, string.format("far tag smaller: %s vs %s", far, near))
+    camState.loc = { X = -4500, Y = 7000, Z = 100 }; frames(20)
+    press("KEY_M"); frame()
+    assert(not visible(tagText), "tag hidden under the map")
+    press("KEY_M"); frames(3)
+    assert(visible(tagText), "tag back after closing the map")
+    press("KEY_F7"); frames(3)
+    assert(not visible(tagText), "tag toggled off")
+    press("KEY_F7"); frames(3)
+    assert(visible(tagText), "tag toggled on")
+    frames(20)
+    assert(#comps == 2, "tags reused, not re-created")
+    Config.NameplateMode = "overlay"; frames(3)
+    assert(not visible(tagText), "overlay mode hides engine tags")
 end
 
 -- Facility map (the seamless map drawn from level geometry)

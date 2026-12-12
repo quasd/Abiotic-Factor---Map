@@ -196,6 +196,8 @@ local Plates = {
     info = {},              -- per pawn address: alpha, occluded
     engine = nil,           -- ProjectWorldLocationToScreen usable? (nil = untested)
     traceOk = true,
+    tags = {},              -- per pawn address: engine-drawn name tag (see CreateTag)
+    tagsOk = nil,           -- engine-drawn tags usable? (nil = untested, false = overlay)
 }
 
 local function GetLocalPC()
@@ -578,15 +580,22 @@ local function FontSizeIs(tb, size)
     return math.abs(cur - size) < 0.01
 end
 
+local OUTLINE_COLOR = { R = 0, G = 0, B = 0, A = 0.85 }
 local FONT_WAYS = {
-    { "table", function(tb, font, face, size)
-        tb:SetFont({ FontObject = font, TypefaceFontName = face, Size = size, LetterSpacing = 0, SkewAmount = 0 })
+    { "table", function(tb, font, face, size, outline)
+        local f = { FontObject = font, TypefaceFontName = face, Size = size, LetterSpacing = 0, SkewAmount = 0 }
+        if outline then f.OutlineSettings = { OutlineSize = outline, OutlineColor = OUTLINE_COLOR } end
+        tb:SetFont(f)
     end },
-    { "property copy", function(tb, font, face, size)
+    { "property copy", function(tb, font, face, size, outline)
         local f = tb.Font
         if font then f.FontObject = font end
         f.TypefaceFontName = face
         f.Size = size
+        if outline then
+            f.OutlineSettings.OutlineSize = outline
+            f.OutlineSettings.OutlineColor = OUTLINE_COLOR
+        end
         tb:SetFont(f)
     end },
     { "size only", function(tb, font, face, size)
@@ -596,12 +605,20 @@ local FONT_WAYS = {
     end },
 }
 
-local function SetFontSize(tb, size, bold)
+local function SetFontSize(tb, size, bold, outline)
+    if outline and (outline <= 0 or StyleWay.outline == false) then outline = nil end
     local font, face = Font(), FName(bold and "Bold" or "Default")
     if StyleWay.font ~= "scale" then
         for _, way in ipairs(FONT_WAYS) do
             if StyleWay.font == nil or StyleWay.font == way[1] then
-                local ok, err = pcall(way[2], tb, font, face, size)
+                local ok, err = pcall(way[2], tb, font, face, size, outline)
+                if outline and not (ok and FontSizeIs(tb, size)) then
+                    -- the outline is optional: drop it for the session if it breaks the font call
+                    StyleWay.outline = false
+                    Log("text: outline not applied (%s), names keep the shadow only", ok and "size not applied" or tostring(err))
+                    outline = nil
+                    ok, err = pcall(way[2], tb, font, face, size)
+                end
                 if ok and FontSizeIs(tb, size) then
                     if StyleWay.font == nil then StyleWay.font = way[1]; Log("text: font set via %s", way[1]) end
                     TextScale[tb:GetAddress()] = nil
@@ -656,6 +673,17 @@ local function StyleText(tb, size, bold, color, justify)
     pcall(function() tb:SetShadowColorAndOpacity(Style.Shadow) end)
     pcall(function() tb:SetJustification(justify or JUSTIFY_CENTER) end)
     pcall(function() tb:SetClipping(CLIP_TO_BOUNDS) end)
+end
+
+-- Name tags: bold, dark outline (shadow as well, in case the outline is not
+-- applied), and no clipping so the outline is not cut at the text box.
+local function StylePlate(tb, size)
+    SetFontSize(tb, size, true, Config.NameplateOutline or 1)
+    SetTextColor(tb, Config.NameplateColor or Config.OtherPlayerColor)
+    pcall(function() tb:SetShadowOffset({ X = 1, Y = 1 }) end)
+    pcall(function() tb:SetShadowColorAndOpacity(Style.Shadow) end)
+    pcall(function() tb:SetJustification(JUSTIFY_CENTER) end)
+    pcall(function() tb:SetClipping(0) end)
 end
 
 local function SetBox(slot, w, h, x, y)
@@ -767,7 +795,8 @@ local MAX_DOTS = 8
 local MAX_PLAYERS = 8
 
 -- An instance of the host widget with its root replaced by an empty canvas.
-local function CreateHost()
+-- A fresh host widget and its tree (root not set yet).
+local function NewHost()
     local pc = GetLocalPC()
     if not pc then return nil, "no local PlayerController yet" end
     local hostClass = FindOrLoad(Config.HostWidget)
@@ -779,6 +808,12 @@ local function CreateHost()
     if not Valid(widget) then return nil, "WidgetBlueprintLibrary:Create failed" end
     local tree = widget.WidgetTree
     if not Valid(tree) then return nil, "host widget has no WidgetTree" end
+    return widget, tree
+end
+
+local function CreateHost()
+    local widget, tree = NewHost()
+    if not widget then return nil, tree end
     local root = NewWidget("/Script/UMG.CanvasPanel", tree)
     tree.RootWidget = root
     return widget, tree, root
@@ -1133,6 +1168,7 @@ local function ResetWorldState()
     State.others, State.otherRows, State.selfPager = {}, {}, false
     if Valid(Plates.widget) then pcall(function() Plates.widget:RemoveFromParent() end) end
     Plates.widget, Plates.ui, Plates.hidden, Plates.info = nil, nil, false, {}
+    Plates.tags = {}
 end
 
 local function RefreshOverview(ui, pawn)
@@ -1723,11 +1759,75 @@ local function PlateVisible(o)
     return OtherVisible(o)
 end
 
+local function ShowTag(tag, on)
+    if tag.shown == on then return end
+    tag.shown = on
+    pcall(function() Show(tag.tb, on) end)
+end
+
 local function HidePlates()
     if Valid(Plates.widget) and not Plates.hidden then
         pcall(function() Plates.widget:SetVisibility(VIS_COLLAPSED) end)
         Plates.hidden = true
     end
+    for _, tag in pairs(Plates.tags) do ShowTag(tag, false) end
+end
+
+-- Engine-drawn name tag: a screen-space WidgetComponent attached to the other
+-- player's capsule at head height. The engine projects it every frame, so the
+-- name follows the player without lag; Lua only sets text, size and opacity.
+local WIDGET_SPACE_SCREEN = 1
+local function CreateTag(o)
+    local cls = Find("/Script/UMG.WidgetComponent")
+    if not cls then error("WidgetComponent class not found") end
+    local widget, tree = NewHost()
+    if not widget then error(tree) end
+    local tb = NewWidget("/Script/UMG.TextBlock", tree)
+    tree.RootWidget = tb
+    local comp = o.pawn:AddComponentByClass(cls, false, {
+        Translation = { X = 0, Y = 0, Z = o.headZ or 113 },
+        Rotation = { X = 0, Y = 0, Z = 0, W = 1 },
+        Scale3D = { X = 1, Y = 1, Z = 1 },
+    }, false)
+    if not Valid(comp) then error("AddComponentByClass returned no component") end
+    comp:SetWidgetSpace(WIDGET_SPACE_SCREEN)
+    comp:SetDrawAtDesiredSize(true)
+    comp:SetPivot({ X = 0.5, Y = 1 })                   -- bottom centre on the head
+    pcall(function() comp:SetCollisionEnabled(0) end)
+    comp:SetWidget(widget)
+    Show(tb, false)
+    return { comp = comp, widget = widget, tb = tb, shown = false }
+end
+
+local function EngineTag(o, addr)
+    local tag = Plates.tags[addr]
+    if tag and Valid(tag.comp) and Valid(tag.tb) then return tag end
+    local ok, res = pcall(CreateTag, o)
+    if ok then
+        Plates.tags[addr] = res
+        if Plates.tagsOk == nil then
+            Plates.tagsOk = true
+            Log("nameplates: drawn by the engine (screen-space WidgetComponent)")
+        end
+        return res
+    end
+    if Plates.tagsOk == nil then
+        Plates.tagsOk = false
+        Log("nameplates: engine-drawn tags unusable (%s), using the overlay", tostring(res))
+    elseif not Plates.tagErrLogged then
+        Plates.tagErrLogged = true
+        Log("nameplates: name tag not created: %s", tostring(res))
+    end
+    return nil
+end
+
+local function PlateBaseSize(vw, vh)
+    return Clamp(math.min(vw, vh) * 0.014, 9, 16) * (Config.NameplateScale or 1)
+end
+
+local function PlateSize(base, dist)
+    local maxD = Config.NameplateMaxDistance or 8000
+    return base * Clamp(1 - 0.35 * dist / maxD, 0.65, 1)
 end
 
 local function EnsurePlates()
@@ -1836,8 +1936,16 @@ local function RefreshPlates()
     if not Valid(pawn) then HidePlates() return end
     if Plates.tick % 15 == 1 then UpdateOthers(pawn) end
 
+    local mode = Config.NameplateMode or "engine"
+    if Plates.mode ~= mode then
+        -- mode changed (config edited, or set from the console): try engine tags again
+        Plates.mode, Plates.tagsOk = mode, nil
+        HidePlates()
+    end
+    local engine = mode ~= "overlay" and Plates.tagsOk ~= false
     local cam, pxW, pxH, scale
     local list = {}
+    local seen = {}
     for i, o in ipairs(State.others) do
         if Valid(o.pawn) and PlateVisible(o) then
             cam = cam or CameraView(pc)
@@ -1851,7 +1959,18 @@ local function RefreshPlates()
             local fade = Labels.Fade(dist, Config.NameplateFadeStart or 2500, Config.NameplateMaxDistance or 8000,
                 Config.NameplateFarOpacity or 0)
             local sx, sy
-            if fade > 0 then
+            if engine then
+                -- the engine places (and hides behind the camera) the tag; only fade and walls here
+                if fade > 0 then
+                    if not pxW then pxW, pxH, scale = ViewportInfo(pc) end
+                    sx, sy = 0, 0
+                    if Config.NameplateOcclusion and Plates.traceOk
+                        and (info.occluded == nil or (Plates.tick + i) % 5 == 0) then
+                        info.occluded = Occluded(pawn, o.pawn, cam, head, dist)
+                    end
+                    info.vw, info.vh = pxW / scale, pxH / scale
+                end
+            elseif fade > 0 then
                 if not pxW then pxW, pxH, scale = ViewportInfo(pc) end
                 sx, sy = ProjectToScreen(pc, cam, head, pxW, pxH)
                 if sx and (sx < -pxW * 0.1 or sx > pxW * 1.1 or sy < -pxH * 0.1 or sy > pxH * 1.1) then sx = nil end
@@ -1877,10 +1996,38 @@ local function RefreshPlates()
                 if math.abs(a - target) < 0.02 then a = target end
                 info.alpha = a
                 if a > 0.01 then
-                    list[#list + 1] = { o = o, x = sx, y = sy, dist = dist, alpha = a, vw = info.vw, vh = info.vh }
+                    list[#list + 1] = { o = o, x = sx, y = sy, dist = dist, alpha = a, vw = info.vw, vh = info.vh,
+                                        addr = addr }
                 end
             end
         end
+    end
+
+    if engine then
+        local base = #list > 0 and PlateBaseSize(list[1].vw, list[1].vh)
+        for _, e in ipairs(list) do
+            local tag = EngineTag(e.o, e.addr)
+            if not tag then
+                if Plates.tagsOk == false then return end   -- switched to the overlay: next tick draws it
+            else
+                seen[e.addr] = true
+                -- font size follows distance, with a little hysteresis so it does not flicker
+                local want = PlateSize(base, e.dist)
+                if not tag.size or math.abs(want - tag.size) > 0.8 then
+                    tag.size = math.floor(want + 0.5)
+                    StylePlate(tag.tb, tag.size)
+                end
+                if tag.name ~= e.o.name then tag.name = e.o.name; SetText(tag.tb, e.o.name) end
+                if tag.alpha ~= e.alpha then tag.alpha = e.alpha; tag.tb:SetRenderOpacity(e.alpha) end
+                ShowTag(tag, true)
+            end
+        end
+        for addr, tag in pairs(Plates.tags) do
+            if not seen[addr] then
+                if Valid(tag.comp) then ShowTag(tag, false) else Plates.tags[addr] = nil end
+            end
+        end
+        return
     end
 
     if #list == 0 then HidePlates() return end
@@ -1891,12 +2038,11 @@ local function RefreshPlates()
     end
     table.sort(list, function(a, b) return a.dist < b.dist end)   -- nearest gets the best spot
     local vw, vh = list[1].vw, list[1].vh
-    local base = Clamp(math.min(vw, vh) * 0.016, 9, 18) * (Config.NameplateScale or 1)
-    local maxD = Config.NameplateMaxDistance or 8000
+    local base = PlateBaseSize(vw, vh)
     local items = {}
     for i = 1, math.min(#list, MAX_PLAYERS) do
         local e = list[i]
-        e.size = math.floor(base * Clamp(1 - 0.35 * e.dist / maxD, 0.65, 1) + 0.5)
+        e.size = math.floor(PlateSize(base, e.dist) + 0.5)
         e.w, e.h = Labels.Size(e.o.name, e.size)
         items[i] = { x = e.x, y = e.y, w = e.w, h = e.h, r = 2, cands = Labels.ABOVE }
     end
@@ -1906,7 +2052,7 @@ local function RefreshPlates()
         if e and i <= #items then
             if lb.size ~= e.size then
                 lb.size = e.size
-                StyleText(lb.w, e.size, true, Config.NameplateColor or Config.OtherPlayerColor)
+                StylePlate(lb.w, e.size)
             end
             if lb.name ~= e.o.name then lb.name = e.o.name; SetText(lb.w, e.o.name) end
             lb.slot:SetPosition({ X = placed[i].x, Y = placed[i].y })
