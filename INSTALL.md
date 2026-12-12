@@ -76,6 +76,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 - **What the map shows:** areas you have walked through, and every sector whose paper map you have picked up.
 - **Your bed** shows with a bed icon and its distance. The mod remembers where it last saw it, so it shows from anywhere.
 - **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey). Zoomed out, it shows just the item, such as "Hacker T3".
+- **You don't need to remember the keys:** while the map is open, its top-right corner lists them all.
 - **Legend:** the box in the map's bottom-left corner says what each colour means. `L` hides or shows it.
 - **Settings:** the file `ue4ss/Mods/AbioticMap/Scripts/config.lua`. Each setting has a comment.
 

@@ -872,7 +872,7 @@ local function ApplyLayout(ui, L)
         SetBox(ui.world.clipSlot, L.mapW, L.mapH, 0, L.mapY)
         for _, lb in ipairs(ui.world.labels) do lb.size = nil end   -- restyle labels on the next refresh
     end
-    ui.statusText, ui.statusSize = nil, nil   -- restyle on the next SetStatus
+    ui.statusText, ui.statusSize, ui.statusLines = nil, nil, nil   -- restyle on the next SetStatus
 end
 
 -- Status text: shrink the font when a line would not fit the footer width.
@@ -881,11 +881,12 @@ local function SetStatus(ui, s)
     ui.statusText = s
     local L = State.layout
     local size = L and FitTextSize(s, L.statusW, L.textSize) or 12
-    if size ~= ui.statusSize then
-        ui.statusSize = size
-        StyleText(ui.status, size, false, Style.Text)
+    local lines = s:find("\n", 1, true) and 2 or 1   -- one line sits in the middle of the footer
+    if size ~= ui.statusSize or lines ~= ui.statusLines then
+        if size ~= ui.statusSize then StyleText(ui.status, size, false, Style.Text) end
+        ui.statusSize, ui.statusLines = size, lines
         if L then
-            SetTextBox(ui.statusSlot, ui.status, L.statusW, L.statusH, 0, L.footerY)
+            SetTextBox(ui.statusSlot, ui.status, L.statusW, lines == 1 and L.lineH or L.statusH, 0, L.footerY)
             SetWrap(ui.status, L.statusW)
         end
     end
@@ -1254,6 +1255,82 @@ function Legend.Refresh(lg, halfW, halfH, size)
     lg.boxW, lg.boxH = boxW, boxH
 end
 
+-- Key help: every map key and what it does, in the map's top-right corner,
+-- shown whenever the map is open (Config.WorldMapKeyHelp = false hides it).
+local KeyHelp = {}
+function KeyHelp.Rows()
+    local K, k = KeyLabel, Config.Keys
+    local rows = {
+        { keys = K(k.ZoomIn) .. " / " .. K(k.ZoomOut) .. (Config.MouseWheelZoom ~= false and ", wheel" or ""),
+          text = "zoom in / out" },
+        { keys = "Arrows", text = "pan (Shift: small, Ctrl: big steps)" },
+        { keys = K(k.Centre), text = "centre on you" },
+        { keys = K(k.Waypoint), text = "add a waypoint" },
+        { keys = K(k.RemoveWaypoint), text = "remove the nearest waypoint" },
+        { keys = "Ctrl+" .. K(k.RemoveWaypoint), text = "remove all waypoints" },
+    }
+    if k.Legend then rows[#rows + 1] = { keys = K(k.Legend), text = "colour legend on / off" } end
+    if k.Nameplates then rows[#rows + 1] = { keys = K(k.Nameplates), text = "nameplates on / off" } end
+    rows[#rows + 1] = { keys = K(k.Toggle), text = "close the map" }
+    return rows
+end
+
+function KeyHelp.Build(ui, clip)
+    local tree = ui.tree
+    local kh = { rows = {} }
+    kh.bg = NewWidget("/Script/UMG.Image", tree)
+    kh.bgSlot = Place(clip, kh.bg, 1100, 0, 0)
+    kh.bg:SetColorAndOpacity({ R = 0.012, G = 0.016, B = 0.02, A = 0.82 })
+    Show(kh.bg, false)
+    for _, r in ipairs(KeyHelp.Rows()) do
+        local row = { row = r }
+        for _, f in ipairs({ "k", "t" }) do
+            local tb = NewWidget("/Script/UMG.TextBlock", tree)
+            local slot = Place(clip, tb, 1101, 0, 0.5)
+            slot:SetAutoSize(true)
+            SetText(tb, f == "k" and r.keys or r.text)
+            Show(tb, false)
+            row[f], row[f .. "slot"] = tb, slot
+        end
+        kh.rows[#kh.rows + 1] = row
+    end
+    return kh
+end
+
+-- Lay the key help out in the top-right corner (or hide it).
+function KeyHelp.Refresh(kh, halfW, halfH, size)
+    local on = Config.WorldMapKeyHelp ~= false
+    Show(kh.bg, on)
+    for _, r in ipairs(kh.rows) do Show(r.k, on); Show(r.t, on) end
+    kh.boxW = nil
+    if not on then return end
+    local lineH = math.ceil(size * PT * LINE_H)
+    local pad = math.max(4, math.floor(size * 0.6))
+    local kw, tw = 1, 1
+    for _, r in ipairs(kh.rows) do
+        kw = math.max(kw, utf8.len(r.row.keys) or #r.row.keys)
+        tw = math.max(tw, utf8.len(r.row.text) or #r.row.text)
+    end
+    local cw = size * PT * GLYPH_W
+    kw = math.ceil(kw * cw * 1.08)   -- keys are bold: a little wider
+    local boxW = 3 * pad + kw + math.ceil(tw * cw)
+    local boxH = 2 * pad + #kh.rows * lineH
+    local x0, y0 = halfW - 6 - boxW, -halfH + 6
+    kh.bgSlot:SetSize({ X = boxW, Y = boxH })
+    kh.bgSlot:SetPosition({ X = x0, Y = y0 })
+    for i, r in ipairs(kh.rows) do
+        local y = y0 + pad + (i - 0.5) * lineH
+        if r.size ~= size then
+            StyleText(r.k, size, true, Style.Title, JUSTIFY_LEFT)
+            StyleText(r.t, size, false, Style.Text, JUSTIFY_LEFT)
+            r.size = size
+        end
+        r.kslot:SetPosition({ X = x0 + pad, Y = y })
+        r.tslot:SetPosition({ X = x0 + 2 * pad + kw, Y = y })
+    end
+    kh.boxW, kh.boxH = boxW, boxH
+end
+
 -- Widgets: a clipping canvas the size of the map, one image per layer and a
 -- name per sector. Built on first use.
 local function BuildWorld(ui)
@@ -1343,6 +1420,7 @@ local function BuildWorld(ui)
         w.cross[i] = img
     end
     w.legend = Legend.Build(ui, w.clip)
+    w.keyHelp = KeyHelp.Build(ui, w.clip)
     ui.world = w
     local L = State.layout
     if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
@@ -1434,9 +1512,13 @@ local function RefreshWorld(ui, pawn)
     local size = math.floor(Clamp(L.textSize, 8, 13))
     local bsize = math.max(size - 2, 8)
     Legend.Refresh(w.legend, halfW, halfH, bsize)
-    local taken = {}   -- screen boxes already used by a button name: { x1, y1, x2, y2 }
+    KeyHelp.Refresh(w.keyHelp, halfW, halfH, bsize)
+    local taken = {}   -- screen boxes already used by a button name or a box: { x1, y1, x2, y2 }
     if State.legend and w.legend.boxW then
-        taken[1] = { -halfW, halfH - 6 - w.legend.boxH, -halfW + 6 + w.legend.boxW, halfH }
+        taken[#taken + 1] = { -halfW, halfH - 6 - w.legend.boxH, -halfW + 6 + w.legend.boxW, halfH }
+    end
+    if w.keyHelp.boxW then
+        taken[#taken + 1] = { halfW - 6 - w.keyHelp.boxW, -halfH, halfW, -halfH + 6 + w.keyHelp.boxH }
     end
     local function free(x1, y1, x2, y2)
         for _, t in ipairs(taken) do
@@ -1619,10 +1701,14 @@ local function RefreshWorld(ui, pawn)
     elseif #State.others > 0 and Config.RequirePager ~= "off" and not State.selfPager then
         state = state .. "  \u{2022}  equip a pager locator to see others"
     end
-    local keys = string.format("%s/%s zoom  arrows pan  %s centre  %s waypoint",
-        K(Config.Keys.ZoomIn), K(Config.Keys.ZoomOut), K(Config.Keys.Centre), K(Config.Keys.Waypoint))
-    if Config.Keys.Legend then keys = keys .. string.format("  %s legend", K(Config.Keys.Legend)) end
-    SetStatus(ui, state .. "\n" .. keys .. string.format("  %s close", K(Config.Keys.Toggle)))
+    -- the keys are listed in the key help box; without it, the main ones go here
+    local keys = ""
+    if Config.WorldMapKeyHelp == false then
+        keys = string.format("\n%s/%s zoom  arrows pan  %s centre  %s waypoint  %s close",
+            K(Config.Keys.ZoomIn), K(Config.Keys.ZoomOut), K(Config.Keys.Centre), K(Config.Keys.Waypoint),
+            K(Config.Keys.Toggle))
+    end
+    SetStatus(ui, state .. keys)
 end
 
 local WheelTick   -- mouse wheel on the map; defined with the actions below

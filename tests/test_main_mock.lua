@@ -552,7 +552,7 @@ for _, c in ipairs(cases) do
         -- texgyreadventor averages ~0.55 em per glyph
         assert(utf8.len(line) * em * 0.55 <= ssz.X, string.format("%s: status line too wide for %.0f: %s", tag, ssz.X, line))
     end
-    assert(lines == 2, tag .. ": two status lines")
+    assert(lines == 1, tag .. ": one status line (the keys are in the key help box)")
     assert(lines * em * 1.25 <= ssz.Y, string.format("%s: %d lines of %.0f pt do not fit %.0f high", tag, lines, f.Size, ssz.Y))
     local tf = lastCall(ctitle.__name, "SetFont").args[1]
     local _, _, _, _, tsz = rect(ctitle)
@@ -803,13 +803,46 @@ do
     press("KEY_L"); frame()
     assert(visible(lgBg), "L shows it again")
 
-    -- The footer key hints fit the narrowest (portrait) screen
+    -- Key help: every map key listed in the top-right corner while the map is open
+    local khBg = created[ci + 46]
+    local function keyRow(keys)
+        for j = ci + 47, ci + 47 + 2 * 12, 2 do
+            if lastText(created[j]) == keys then return created[j], created[j + 1] end
+        end
+    end
+    local expect = { ["PgUp / PgDn, wheel"] = "zoom in / out", Arrows = "pan (Shift: small, Ctrl: big steps)",
+        Home = "centre on you", P = "add a waypoint", Del = "remove the nearest waypoint",
+        ["Ctrl+Del"] = "remove all waypoints", L = "colour legend on / off", F7 = "nameplates on / off",
+        M = "close the map" }
+    for keys, what in pairs(expect) do
+        local kt, tt = keyRow(keys)
+        assert(kt and visible(kt) and visible(tt) and lastText(tt) == what, "key help row: " .. keys)
+    end
+    assert(visible(khBg), "key help box shown")
+    press("KEY_L"); frame()
+    assert(visible(khBg), "L hides only the legend, not the keys")
+    press("KEY_L"); frame()
+    -- it fits the map on the narrowest (portrait) screen, in the top-right corner, clear of the legend
     World.viewport = { X = 1080, Y = 1920, scale = 1 }
     frames(15)
+    do
+        local cw = slotCall(clip, "SetSize")
+        local p, sz = slotCall(khBg, "SetPosition"), slotCall(khBg, "SetSize")
+        assert(p.X + sz.X <= cw.X / 2 and p.Y >= -cw.Y / 2 and p.Y + sz.Y < 0, "key help in the top-right corner")
+        local lp = slotCall(lgBg, "SetPosition")
+        assert(p.Y + sz.Y <= lp.Y, "key help and legend do not overlap")
+        local kt, tt = keyRow("Arrows")
+        local f = lastCall(tt.__name, "SetFont").args[1]
+        local tp = slotCall(tt, "SetPosition")
+        assert(tp.X + utf8.len(lastText(tt)) * f.Size * 4 / 3 * 0.55 <= p.X + sz.X, "key help text inside its box")
+    end
+    -- turned off, the main keys go back into the footer, and still fit
+    package.loaded["config"].WorldMapKeyHelp = false; frames(2)
+    assert(not visible(khBg) and not visible((keyRow("Arrows"))), "WorldMapKeyHelp = false hides the box")
     local st
     for i = #created, 1, -1 do
         local t = lastText(created[i])
-        if t and t:find("waypoint") then st = created[i]; break end
+        if t and t:find("waypoint") and t:find("areas mapped") then st = created[i]; break end
     end
     assert(st, "facility footer with key hints")
     local f = lastCall(st.__name, "SetFont").args[1]
@@ -817,6 +850,7 @@ do
     for line in (lastText(st) .. "\n"):gmatch("(.-)\n") do
         assert(utf8.len(line) * f.Size * 4 / 3 * 0.55 <= ssz.X, "facility footer line too wide: " .. line)
     end
+    package.loaded["config"].WorldMapKeyHelp = nil
     World.viewport = { X = 1920, Y = 1080, scale = 1 }
     frames(15)
 

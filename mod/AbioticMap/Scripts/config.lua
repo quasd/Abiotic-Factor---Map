@@ -34,6 +34,7 @@ Config.WorldMapButtons = true       -- mark weather stop, vehicle and cart recal
 Config.WorldMapKeypads = true       -- mark keypads (clearance class and the Keypad Hacker that opens them) in revealed areas
 Config.WorldMapButtonLabelSpan = 9000  -- zoomed in this far (or more), recall and keypad names are shown in full; wider, briefly ("Hacker T3", "Vehicle")
 Config.WorldMapLegend = true        -- show the colour legend when the map opens (Keys.Legend toggles it)
+Config.WorldMapKeyHelp = true       -- list every map key in the map's top-right corner (false: main keys in the footer)
 -- Your bed (respawn point) on the facility map, with its distance. Its last
 -- seen spot is remembered in bed.lua, so it shows from anywhere.
 Config.WorldMapBed = true
