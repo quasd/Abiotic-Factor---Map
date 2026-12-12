@@ -95,7 +95,8 @@ Replace the `ue4ss/Mods/AbioticMap` folder with the new one. To keep your progre
 - `waypoints.lua`: your waypoints;
 - `keypads.lua`: keypads you have opened;
 - `bed.lua`: where your bed is;
-- `deathbags.lua`: bags you dropped and haven't picked up yet.
+- `deathbags.lua`: bags you dropped and haven't picked up yet;
+- `npcs.lua`: NPCs and vendors you have met.
 
 On Linux with the script: `./install.sh --mod-only`, which keeps them all.
 

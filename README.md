@@ -8,7 +8,7 @@ Fan-made; not affiliated with or endorsed by Deep Field Games or Playstack. Abio
 
 - **M** shows or hides the map. It opens on the **facility map**: one seamless, north-up plan of the whole facility drawn from the game's level geometry. It is centred on you, and you can zoom and pan it. A red pin marks your position, and its tip points the way you're facing.
 - **What it reveals:** an area shows once you have walked through it, or once you have picked up that sector's paper map. The mod reads the game's own replicated map collection (`CurrentMaps` on your character's progression component), so it works in single player and as a multiplayer client.
-- **Also drawn:** your bed, the bag you dropped when you died (until you pick it up), your waypoints (also shown in the 3D view), tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
+- **Also drawn:** your bed, the bag you dropped when you died (until you pick it up), story NPCs and vendors you have talked to, your waypoints (also shown in the 3D view), tram lines and stations, weather stop buttons, vehicle and cart recall stations, and keypads with the Keypad Hacker tier that opens them (grey once opened). A legend explains the colours and a box lists every key.
 - **Your position** shows only while you carry an Employee Locator (configurable).
 - **Other players** are shown on the map and as nameplates.
 - **Images:** the facility map layers are rendered from the game's level geometry. The markers use the game's own icons. The mod ships no third-party images and does not show the game's paper map pictures.
@@ -32,7 +32,7 @@ Already using UE4SS? Copy `mod/AbioticMap` from the small zip into `Win64\ue4ss\
 
 Played in game on Linux (Steam with Proton). Proton runs the game's Windows build with the Windows UE4SS, so the mod runs the same code on Windows; only the install steps differ, and those have not been tried on Windows yet. If something does not work there, please open an issue with `UE4SS.log` (press `Ctrl+F9` in game first).
 
-Unit-tested but not yet tried in game: connecting areas, hiding opened keypads, the Employee Locator rule, waypoints in the 3D view, the dropped-bag marker and per-frame mouse panning. Seen working in game: mouse-wheel zoom and mouse panning hooks, button and keypad markers, the marker icons, the legend, the key help box and closing with Esc.
+Unit-tested but not yet tried in game: NPC and vendor markers, connecting areas, hiding opened keypads, the Employee Locator rule, waypoints in the 3D view, the dropped-bag marker and per-frame mouse panning. Seen working in game: mouse-wheel zoom and mouse panning hooks, button and keypad markers, the marker icons, the legend, the key help box and closing with Esc.
 
 ## Linux install script in detail
 
@@ -58,7 +58,7 @@ The installer:
    To use another folder, pass `--game-dir DIR`.
 3. Sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. UE4SS's LoadMap hook crashes Abiotic Factor at the main menu; see [docs/NOTES.md](docs/NOTES.md#crash-at-the-main-menu-ue4ss-loadmap-hook-fixed).
 4. Rewrites `ue4ss/Mods/mods.txt` and `mods.json`. The UE4SS sample mods are turned off, and only `Keybinds` and `AbioticMap` are turned on.
-5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. Your `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads.lua` and `deathbags.lua` there are never overwritten.
+5. Copies `mod/AbioticMap` to `ue4ss/Mods/AbioticMap`. Your `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads.lua`, `deathbags.lua` and `npcs.lua` there are never overwritten.
 6. Writes `ue4ss/abiotic-map-install-manifest.txt`, which uninstall uses.
 
 The installer refuses to run while the game is running. It also stops if a `dwmapi.dll` or `ue4ss/` exists that it didn't install. With `--force` it installs anyway: it first backs up every file it would overwrite as `*.abiotic-map-backup`, and uninstall restores those files.
@@ -90,7 +90,7 @@ It also needs `git` and `zip`: `sudo pacman -S --needed git zip` (Arch), `sudo a
 ./install.sh --uninstall
 ```
 
-Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads.lua` and `deathbags.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
+Your `calibration_user.lua`, `waypoints.lua`, `visited.lua`, `bed.lua`, `keypads.lua`, `deathbags.lua` and `npcs.lua`, if any, are saved first to `calibration/` in this repo. If the script installed UE4SS, it removes `dwmapi.dll` and `ue4ss/` completely. If UE4SS was already there (`--force`), it removes only `Mods/AbioticMap`, restores the backed-up files, and leaves any UE4SS files that the zip added. Finally, take `WINEDLLOVERRIDES="dwmapi=n,b"` out of the launch options.
 
 ## Keys
 
@@ -147,6 +147,11 @@ The facility map is one seamless plan of the facility, built offline from the le
   - When you host or play alone, the entry is the world save's name. As a client the host's save name isn't visible, so all servers share one entry; it is corrected the next time you are near your bed.
   - A bed that is gone is forgotten when you come within 30 m of its spot and the mod sees other beds there but not yours.
   - `Config.WorldMapBed = false` hides it.
+- **NPCs and vendors:** story characters you have talked to are shown with the game's waving-scientist icon and their name (such as "Abe" or "Dr. Thule"), and vendors with a briefcase.
+  - An NPC counts as met when the game's `NarrativeState` says contact was made, or when you have stood within 4 m of them. On a server your client may not be able to read that state, which is why standing next to an NPC also counts.
+  - Names come from the game's conversation table (`Scripts/npcnames.lua`, made by `tools/npc_names.py`).
+  - Seen NPCs are kept in `Mods/AbioticMap/npcs.lua`, per world, so they show while their area isn't loaded. One is forgotten when you come within 25 m of its spot and it isn't there (it moved on in the story), or when it dies.
+  - `Config.WorldMapNPCs = "all"` also shows NPCs you haven't met yet (faint); `false` hides them.
 - **Dropped bag:** when you die, the bag you leave behind is shown as a red skull (the game's `icon_sadskull`) with its distance, such as "Bag  85 m", until you pick it up. Like the bed, it stays at the map edge, dimmed, when it is outside the view.
   - The spot comes from your character's `CurrentDeathLocation`. Loaded bags (`Abiotic_PlayerCorpse_C`) with your name that are not emptied are added too, in case that spot can't be read (for example as a client).
   - Bags are kept in `Mods/AbioticMap/deathbags.lua`, per world, like the bed. `last` there is the last death spot already noted, so a bag you picked up isn't added again.

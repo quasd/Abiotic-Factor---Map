@@ -8,3 +8,4 @@ mod/AbioticMap/waypoints.lua
 mod/AbioticMap/bed.lua
 mod/AbioticMap/keypads.lua
 mod/AbioticMap/deathbags.lua
+mod/AbioticMap/npcs.lua

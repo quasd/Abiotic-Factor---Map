@@ -49,6 +49,12 @@ Config.BedIcon = "/Game/Textures/GUI/Icons/icon_bed.icon_bed"
 -- (remembered in deathbags.lua). Del on the map also removes the nearest one.
 Config.WorldMapDeathBag = true
 Config.DeathBagIcon = "/Game/Textures/GUI/icon_sadskull.icon_sadskull"
+-- Story NPCs and vendors on the facility map, remembered in npcs.lua.
+-- "met": only those you have talked to (or stood next to); "all": every one
+-- seen (not yet met ones faint); false: none.
+Config.WorldMapNPCs = "met"
+Config.NPCIcon = "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave"
+Config.VendorIcon = "/Game/Textures/GUI/icon_suitcase.icon_suitcase"
 -- The game's icons used for map markers and the legend, tinted with the
 -- marker colours. An icon that cannot be loaded falls back to a plain shape;
 -- set an entry to false to always use the shape.

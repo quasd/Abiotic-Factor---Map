@@ -132,6 +132,31 @@ for key, t in pairs(LoadTableFile(Bag.path)) do
         Bag.worlds[key] = wt
     end
 end
+-- Story NPCs and vendors (NarrativeNPC_ParentBP_C), per world. Kept in
+-- <mod>/npcs.lua so they show while their area is not loaded.
+local NPC = {
+    path = ModDir .. "/npcs.lua",
+    worlds = {},            -- world key -> id -> { name, x, y, z, vendor, met }
+    class = "NarrativeNPC_ParentBP_C",
+    color = { R = 0.55, G = 0.95, B = 0.6, A = 1 },
+    vendorColor = { R = 0.45, G = 0.85, B = 1, A = 1 },
+    MET_STATE = 2,          -- ENarrativeNPCState: 0 NoContactYet, 1 SpottedPlayer, 2 FirstContactMade, ...
+    MET_DIST = 400,         -- standing this close (cm) counts as having talked
+    key = nil, n = 0, dirty = false, savedAt = 0,
+    names = LoadTableFile(ScriptDir .. "/npcnames.lua"),   -- conversation row -> shown name
+}
+for key, t in pairs(LoadTableFile(NPC.path)) do
+    if type(key) == "string" and type(t) == "table" then
+        local wt = {}
+        for id, e in pairs(t) do
+            if type(id) == "string" and type(e) == "table" and tonumber(e.x) and tonumber(e.y) then
+                wt[id] = { name = tostring(e.name or "?"), x = tonumber(e.x), y = tonumber(e.y),
+                    z = tonumber(e.z) or 0, vendor = e.vendor == true, met = e.met == true }
+            end
+        end
+        NPC.worlds[key] = wt
+    end
+end
 -- Keypads already opened, per world (see Keypads.Scan).
 local Keypads = { path = ModDir .. "/keypads.lua", worlds = {}, set = nil, logged = false }
 for wk, t in pairs(LoadTableFile(Keypads.path)) do
@@ -746,6 +771,158 @@ function Bag.Update(pawn, scan)
         end
     end
     if changed then Bag.Save() end
+end
+
+-- NPCs ----------------------------------------------------------------------
+-- "met" (default): only NPCs you have talked to; "all": every one seen; false: none.
+function NPC.Mode()
+    local m = Config.WorldMapNPCs
+    if m == nil or m == true then return "met" end
+    if m == "all" or m == "met" then return m end
+    return nil
+end
+
+function NPC.Save()
+    local f, err = io.open(NPC.path, "w")
+    if not f then
+        Log("cannot write %s: %s", NPC.path, tostring(err))
+        return
+    end
+    f:write("-- Story NPCs and vendors seen, per world (world location, cm). met = talked to.\n"
+        .. "-- Delete to forget.\nreturn {\n")
+    local keys = {}
+    for key in pairs(NPC.worlds) do keys[#keys + 1] = key end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        f:write(string.format("    [%q] = {\n", key))
+        local ids = {}
+        for id in pairs(NPC.worlds[key]) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local e = NPC.worlds[key][id]
+            f:write(string.format("        [%q] = { name = %q, x = %.0f, y = %.0f, z = %.0f, vendor = %s, met = %s },\n",
+                id, e.name, e.x, e.y, e.z, tostring(e.vendor), tostring(e.met)))
+        end
+        f:write("    },\n")
+    end
+    f:write("}\n")
+    f:close()
+    NPC.dirty, NPC.savedAt = false, os.time()
+end
+
+-- Turns a conversation row or class name into something readable.
+function NPC.NameOf(row, cls)
+    if row and NPC.names[row] then return NPC.names[row] end
+    local s = row or (cls or "NPC"):gsub("^NarrativeNPC_", ""):gsub("_C$", ""):gsub("^Human_", "")
+    s = s:gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
+    return s
+end
+
+-- Loaded NPCs: { id, name, x, y, z, vendor, state, dead }.
+function NPC.Loaded()
+    local out = {}
+    for _, a in ipairs(FindAllOf(NPC.class) or {}) do
+        local full
+        pcall(function() full = a:GetFullName() end)
+        if Valid(a) and full and not full:find("Default__", 1, true) then
+            local cls = full:match("^(%S+)") or "?"
+            local l, row, state, dead
+            pcall(function() l = a:K2_GetActorLocation() end)
+            pcall(function()
+                local r = ToStr(a.NarrativeNPC_ConversationRow.RowName)
+                if type(r) == "string" and r ~= "" and r ~= "None" then row = r end
+            end)
+            pcall(function() state = tonumber(a.NarrativeState) end)
+            pcall(function() dead = a.IsDead == true end)
+            if l then
+                local vendor = cls:lower():find("trader", 1, true) ~= nil
+                -- Vendors can be spawned anew on each load: one entry per vendor class.
+                local id = vendor and cls or row or (full:match("^%S+%s+(.*)$") or full)
+                out[#out + 1] = { id = id, name = NPC.NameOf(row, cls), x = l.X, y = l.Y, z = l.Z,
+                    vendor = vendor, state = state, dead = dead, row = row, cls = cls }
+            end
+        end
+    end
+    return out
+end
+
+-- Note NPCs that are loaded. One counts as met when the game says contact was
+-- made (NarrativeState) or you stood next to it. A remembered NPC is
+-- forgotten when you are near its spot and it is not there (or it died).
+function NPC.Update(pawn, scan)
+    if not NPC.Mode() then return end
+    local pc = GetLocalPC()
+    if not pc then return end
+    local key = Bed.WorldKey(pc)
+    NPC.key = key
+    NPC.n = NPC.n + 1
+    local wt = NPC.worlds[key]
+    if not wt then wt = {}; NPC.worlds[key] = wt end
+    local p
+    pcall(function() local l = pawn:K2_GetActorLocation(); p = { x = l.X, y = l.Y, z = l.Z } end)
+    local loaded = NPC.Loaded()
+    if not NPC.logged or scan then
+        NPC.logged = true
+        local parts = {}
+        for i, n in ipairs(loaded) do
+            if i > 12 then parts[#parts + 1] = "..." break end
+            parts[#parts + 1] = string.format("%s [%s] state=%s", n.name, n.row or n.cls, tostring(n.state))
+        end
+        Log("npcs: %d loaded (%s): %s", #loaded, key, table.concat(parts, ", "))
+    end
+    local here = {}
+    for _, n in ipairs(loaded) do
+        here[n.id] = true
+        local e = wt[n.id]
+        if n.dead then
+            if e then
+                wt[n.id] = nil
+                NPC.dirty = true
+                Log("npcs: %s is dead, forgotten", n.name)
+            end
+        else
+            local near = p and (n.x - p.x) ^ 2 + (n.y - p.y) ^ 2 < NPC.MET_DIST ^ 2 and math.abs(n.z - p.z) < 300
+            local met = (n.state or 0) >= NPC.MET_STATE or near or (e and e.met) or false
+            if not e then
+                wt[n.id] = { name = n.name, x = n.x, y = n.y, z = n.z, vendor = n.vendor, met = met }
+                NPC.dirty = true
+                if met then Log("npcs: met %s at %.0f, %.0f, %.0f", n.name, n.x, n.y, n.z) end
+            else
+                if met and not e.met then
+                    e.met = true
+                    NPC.dirty = true
+                    Log("npcs: met %s", n.name)
+                end
+                if (e.x - n.x) ^ 2 + (e.y - n.y) ^ 2 + (e.z - n.z) ^ 2 > 500 ^ 2 or e.name ~= n.name then
+                    e.x, e.y, e.z, e.name = n.x, n.y, n.z, n.name
+                    NPC.dirty = true
+                end
+            end
+        end
+    end
+    if p then
+        for id, e in pairs(wt) do
+            if not here[id] and (e.x - p.x) ^ 2 + (e.y - p.y) ^ 2 < 2500 ^ 2 and math.abs(e.z - p.z) < 500 then
+                wt[id] = nil
+                NPC.dirty = true
+                Log("npcs: %s not at its spot any more, forgotten", e.name)
+            end
+        end
+    end
+    if NPC.dirty and os.time() - NPC.savedAt >= 10 then NPC.Save() end
+end
+
+-- The NPCs to draw in the current world, sorted by id (stable widget use).
+function NPC.Shown()
+    local mode = NPC.Mode()
+    local wt = mode and NPC.key and NPC.worlds[NPC.key]
+    if not wt then return {} end
+    local out = {}
+    for id, e in pairs(wt) do
+        if mode == "all" or e.met then out[#out + 1] = { id = id, e = e } end
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
 end
 
 -- Pager rule: "both" = we and they need a pager, "self" = only we, "off" = always.
@@ -1496,6 +1673,11 @@ function Legend.Rows()
         { shape = "icon", icon = Config.DeathBagIcon or "/Game/Textures/GUI/icon_sadskull.icon_sadskull",
           color = Bag.color, text = "Your dropped bag (until picked up)",
           on = function() return Config.WorldMapDeathBag ~= false end },
+        { shape = "icon", icon = Config.NPCIcon or "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave",
+          color = NPC.color, text = NPC.Mode() == "all" and "NPC (faint: not talked to yet)" or "NPC you have talked to",
+          on = function() return NPC.Mode() ~= nil end },
+        { shape = "icon", icon = Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase",
+          color = NPC.vendorColor, text = "Vendor", on = function() return NPC.Mode() ~= nil end },
         { shape = "diamond", color = WAYPOINT_COLOR,
           text = string.format("Waypoint (%s add, %s remove)", K(Config.Keys.Waypoint), K(Config.Keys.RemoveWaypoint)) },
         { shape = "bar", color = TRAM_COLOR, text = "Tram track",
@@ -1544,7 +1726,7 @@ function Legend.Build(ui, clip)
 end
 
 -- Lay the legend out in the map's bottom-left corner (or hide it).
-function Legend.Refresh(lg, halfW, halfH, size)
+function Legend.Refresh(lg, halfW, halfH, size, maxH)
     local rows = {}
     for _, lr in ipairs(lg.rows) do
         local on = State.legend and (lr.row.on == nil or lr.row.on())
@@ -1554,6 +1736,10 @@ function Legend.Refresh(lg, halfW, halfH, size)
     end
     Show(lg.bg, #rows > 0)
     if #rows == 0 then return end
+    -- Smaller text when the rows would not fit in maxH (the key list is above).
+    while maxH and size > 6 and 2 * math.max(4, math.floor(size * 0.6)) + #rows * math.ceil(size * PT * LINE_H) > maxH do
+        size = size - 1
+    end
     local lineH = math.ceil(size * PT * LINE_H)
     local sw = math.floor(size * PT * 0.8)            -- swatch size
     local pad = math.max(4, math.floor(size * 0.6))
@@ -1629,7 +1815,7 @@ function KeyHelp.Refresh(kh, halfW, halfH, size)
     local on = Config.WorldMapKeyHelp ~= false
     Show(kh.bg, on)
     for _, r in ipairs(kh.rows) do Show(r.k, on); Show(r.t, on) end
-    kh.boxW = nil
+    kh.boxW, kh.boxH = nil, nil
     if not on then return end
     local lineH = math.ceil(size * PT * LINE_H)
     local pad = math.max(4, math.floor(size * 0.6))
@@ -1911,8 +2097,8 @@ local function RefreshWorld(ui, pawn)
     -- Legend in the bottom-left corner; button names keep clear of it.
     local size = math.floor(Clamp(L.textSize, 8, 13))
     local boxSize = math.max(size - 2, 8)
-    Legend.Refresh(w.legend, halfW, halfH, boxSize)
     KeyHelp.Refresh(w.keyHelp, halfW, halfH, boxSize)
+    Legend.Refresh(w.legend, halfW, halfH, boxSize, 2 * halfH - 18 - (w.keyHelp.boxH or 0))
     -- Names on the map shrink as you zoom out (down to 7 pt), so they do not crowd it.
     local zs = Clamp(math.sqrt((Config.WorldMapButtonLabelSpan or 9000) / span), 0.55, 1)
     local nameSize = math.max(7, math.floor(size * zs + 0.5))         -- sector names
@@ -2123,6 +2309,63 @@ local function RefreshWorld(ui, pawn)
     for i = #bags + 1, #w.bags do
         Show(w.bags[i].img, false)
         Show(w.bags[i].tb, false)
+    end
+    -- NPCs and vendors: an icon and the name, only inside the view.
+    if State.tick % 30 == 8 then
+        local ok, err = pcall(NPC.Update, pawn, State.tick == 8)
+        if not ok and not NPC.errLogged then NPC.errLogged = true; Log("npcs: %s", tostring(err)) end
+    end
+    w.npcs = w.npcs or {}
+    local npcs = NPC.Shown()
+    local nsz = Clamp(L.mapW * 0.015, 13, 20)
+    local nShown = 0
+    for _, it in ipairs(npcs) do
+        local e = it.e
+        local nu, nv = WV.ToMap(e.x, e.y)
+        local x, y = (nu - cu) * k, (nv - cv) * k
+        if math.abs(x) <= halfW and math.abs(y) <= halfH then
+            nShown = nShown + 1
+            local wg = w.npcs[nShown]
+            if not wg then
+                wg = {}
+                wg.img = NewWidget("/Script/UMG.Image", ui.tree)
+                wg.slot = Place(w.content, wg.img, 503)
+                wg.tb = NewWidget("/Script/UMG.TextBlock", ui.tree)
+                wg.tslot = Place(w.content, wg.tb, 1002, 0, 0.5)
+                wg.tslot:SetAutoSize(true)
+                w.npcs[nShown] = wg
+            end
+            if wg.vendor ~= e.vendor then
+                local tex = FindOrLoad(e.vendor and (Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase")
+                    or (Config.NPCIcon or "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave"))
+                if tex then wg.img:SetBrushFromTexture(tex, false) end
+                wg.img:SetColorAndOpacity(e.vendor and NPC.vendorColor or NPC.color)
+                wg.vendor, wg.size = e.vendor, nil
+            end
+            wg.slot:SetSize({ X = nsz, Y = nsz })
+            wg.slot:SetPosition({ X = x, Y = y })
+            local op = e.met and 1.0 or 0.6
+            if wg.op ~= op then
+                wg.img:SetRenderOpacity(op); wg.tb:SetRenderOpacity(op); wg.op = op
+            end
+            if wg.text ~= e.name then SetText(wg.tb, e.name); wg.text = e.name end
+            if wg.size ~= bsize then
+                StyleText(wg.tb, bsize, true, LabelColor(e.vendor and NPC.vendorColor or NPC.color), nil, true)
+                wg.size = bsize
+            end
+            local left = x > halfW - 90
+            if wg.left ~= left then
+                Align(wg.tslot, wg.tb, left and 1 or 0, 0.5)
+                wg.left = left
+            end
+            wg.tslot:SetPosition({ X = left and x - nsz / 2 - 2 or x + nsz / 2 + 2, Y = y })
+            Show(wg.img, true)
+            Show(wg.tb, true)
+        end
+    end
+    for i = nShown + 1, #w.npcs do
+        Show(w.npcs[i].img, false)
+        Show(w.npcs[i].tb, false)
     end
 
     local panned = State.panU ~= 0 or State.panV ~= 0 or not located   -- the cross: where P drops a waypoint
@@ -2791,6 +3034,11 @@ local function QueueExplore()
                 Bag.errLogged = true
                 Log("death bag: %s", tostring(err))
             end
+            ok, err = pcall(NPC.Update, pawn)
+            if not ok and not NPC.errLogged then
+                NPC.errLogged = true
+                Log("npcs: %s", tostring(err))
+            end
         end
     end)
 end
@@ -2807,7 +3055,7 @@ local function StartLoop()
             if Plates.on or (Beacons.On() and #Waypoints > 0) then QueuePlates() end
             if n % every == 0 and WorldOn()
                 and ((Config.WorldMapReveal or "visited") == "visited" or Config.WorldMapBed ~= false
-                    or Config.WorldMapDeathBag ~= false) then
+                    or Config.WorldMapDeathBag ~= false or NPC.Mode()) then
                 QueueExplore()
             end
         end

@@ -251,6 +251,7 @@ FindAllOf = function(cls)
     if cls == "Deployed_Furniture_Bed_ParentBP_C" then return World.beds end
     if cls == "Abiotic_PlayerCorpse_C" then return World.corpses end
     if cls == "Button_Keypad_C" then return World.keypads end
+    if cls == "NarrativeNPC_ParentBP_C" then return World.npcs end
     if cls == "Abiotic_PlayerCharacter_C" then
         local all = { pawn }
         for _, o in ipairs(others) do if not rawget(o, "__dead") then all[#all + 1] = o end end
@@ -848,7 +849,7 @@ do
     -- Legend: a box in the map's bottom-left corner naming each colour; L toggles it
     local lgBg = created[ci + 25]
     local function legendRow(text)
-        for j = ci + 26, ci + 26 + 2 * 14, 2 do
+        for j = ci + 26, ci + 26 + 2 * 16, 2 do
             if lastText(created[j + 1]) == text then return created[j], created[j + 1] end
         end
     end
@@ -879,9 +880,9 @@ do
     assert(visible(lgBg), "L shows it again")
 
     -- Key help: every map key listed in the top-right corner while the map is open
-    local khBg = created[ci + 52]
+    local khBg = created[ci + 56]
     local function keyRow(keys)
-        for j = ci + 53, ci + 53 + 2 * 12, 2 do
+        for j = ci + 57, ci + 57 + 2 * 12, 2 do
             if lastText(created[j]) == keys then return created[j], created[j + 1] end
         end
     end
@@ -1149,6 +1150,84 @@ do
         press("KEY_DEL"); frame()
         assert(#bagLabels() == 0, "third bag removed")
         rawset(pawn, "CurrentDeathLocation", nil)
+        os.time = realTime
+    end
+
+    -- NPCs and vendors: shown once talked to (NarrativeState or standing next to them), kept in npcs.lua
+    do
+        local C = package.loaded["config"]
+        local function npcFile()
+            local f = io.open(tmp .. "/AbioticMap/npcs.lua")
+            if not f then return "" end
+            local t = f:read("a"); f:close(); return t
+        end
+        local realTime, now = os.time, 2000000
+        os.time = function(...) if select("#", ...) > 0 then return realTime(...) end return now end
+        local npcBase = #created   -- NPC widgets are made on first use
+        local function shown()
+            local out = {}
+            for i = npcBase + 1, #created do
+                local t = lastText(created[i])
+                if t and visible(created[i]) and not t:find("m$") then out[#out + 1] = t end
+            end
+            table.sort(out)
+            return table.concat(out, ",")
+        end
+        local function npc(cls, n, y, fields)   -- along Y: across the wide map view
+            fields = fields or {}
+            fields.K2_GetActorLocation = function() return { X = 0, Y = y, Z = 100 } end
+            return MockObj(cls .. " /Game/Maps/Facility_Office1.Facility_Office1:PersistentLevel." .. cls .. "_" .. n, fields)
+        end
+        World.loc = { X = 0, Y = 0, Z = 100 }
+        local abe = npc("NarrativeNPC_Human_ParentBP_C", 1, -2800,
+            { NarrativeState = 0, IsDead = false, NarrativeNPC_ConversationRow = { RowName = FName("Abe_Offices") } })
+        local janet = npc("NarrativeNPC_Human_ParentBP_C", 2, -2600,
+            { NarrativeState = 0, NarrativeNPC_ConversationRow = { RowName = FName("Janet_Offices") } })
+        local trader = npc("NarrativeNPC_Human_TRADER_C", 3, 2800, { NarrativeState = 0 })
+        World.npcs = { abe, janet, trader }
+        frames(30)
+        assert(shown() == "", "NPCs not talked to are not shown: " .. shown())
+        rawset(abe, "NarrativeState", 2)   -- FirstContactMade
+        frames(30)
+        assert(shown() == "Abe", "NPC talked to is shown by its game name: " .. shown())
+        -- standing next to the vendor counts as talking to it
+        World.loc = { X = 100, Y = 2700, Z = 100 }
+        frames(30)
+        assert(shown() == "TRADER", "vendor met by standing next to it (Abe now out of view): " .. shown())
+        local tradeImg
+        for i = npcBase + 1, #created do
+            local c = lastCall(created[i].__name, "SetBrushFromTexture")
+            if c and c.args[1].__name:find("icon_suitcase", 1, true) then tradeImg = created[i] end
+        end
+        assert(tradeImg and visible(tradeImg), "vendor drawn with the suitcase icon")
+        now = now + 20
+        World.loc = { X = 0, Y = 0, Z = 100 }
+        frames(30)
+        local f = npcFile()
+        assert(f:find('["Abe_Offices"] = { name = "Abe", x = 0, y = -2800', 1, true) and f:find("met = true", 1, true)
+            and f:find('["Janet_Offices"] = { name = "Janet", x = 0, y = -2600, z = 100, vendor = false, met = false }', 1, true)
+            and f:find('["NarrativeNPC_Human_TRADER_C"]', 1, true), "NPCs saved: " .. f)
+        -- "all" also shows the ones not met yet; false hides them
+        C.WorldMapNPCs = "all"; frames(30)
+        assert(shown() == "Abe,Janet,TRADER", "all NPCs: " .. shown())
+        C.WorldMapNPCs = false; frames(30)
+        assert(shown() == "", "WorldMapNPCs = false hides NPCs: " .. shown())
+        C.WorldMapNPCs = nil
+        -- unloaded: still shown from npcs.lua; gone from its spot when you are there: forgotten
+        World.npcs = { trader }
+        frames(30)
+        assert(shown() == "Abe,TRADER", "NPC kept while not loaded: " .. shown())
+        World.loc = { X = 0, Y = -2750, Z = 100 }
+        frames(30)
+        now = now + 20
+        frames(30)
+        assert(shown() == "" and not npcFile():find("Abe_Offices", 1, true), "NPC not at its spot forgotten: " .. npcFile())
+        -- a dead NPC is forgotten
+        World.loc = { X = 0, Y = 0, Z = 100 }
+        rawset(trader, "IsDead", true)
+        frames(30)
+        assert(shown() == "", "dead NPC forgotten: " .. shown())
+        World.npcs = nil
         os.time = realTime
     end
     local Cb = package.loaded["config"]
