@@ -1086,6 +1086,7 @@ local function ResetWorldState()
     if Valid(State.widget) then pcall(function() State.widget:RemoveFromParent() end) end
     State.widget, State.ui = nil, nil
     State.detectedRow, State.level = nil, nil
+    State.lastFix, State.located, State.viewU, State.viewV = nil, nil, nil, nil   -- a fix is per world
     State.worldLevel = nil
     State.owned, State.ownedKnown = {}, false
     State.tick = 0
@@ -1438,6 +1439,19 @@ local function WorldSpan()
     return State.worldSpan, lo, hi
 end
 
+-- Middle of the whole facility map (the view without a known position).
+local function WorldCentre()
+    if not State.worldCentre then
+        local u0, v0, u1, v1 = math.huge, math.huge, -math.huge, -math.huge
+        for _, l in ipairs(WorldLayers) do
+            local a, b, c, d = WV.Box(l, WorldMap.uu)
+            u0, v0, u1, v1 = math.min(u0, a), math.min(v0, b), math.max(u1, c), math.max(v1, d)
+        end
+        State.worldCentre = u0 < math.huge and { u = (u0 + u1) / 2, v = (v0 + v1) / 2 } or { u = 0, v = 0 }
+    end
+    return State.worldCentre
+end
+
 local function RefreshWorld(ui, pawn)
     local L = State.layout
     local w = ui.world or BuildWorld(ui)
@@ -1451,11 +1465,22 @@ local function RefreshWorld(ui, pawn)
     local span = WorldSpan()
     local k = L.mapW / span
     local loc = pawn:K2_GetActorLocation()
-    local pu, pv = WV.ToMap(loc.X, loc.Y)
-    local cu, cv = pu + State.panU, pv + State.panV
+    -- Without an Employee Locator you do not know where you are: no marker, no
+    -- distances, and the view stays where you last had one (else mid-facility).
+    local located = Config.MapNeedsLocator == false or State.selfPager
+    local pu, pv, pz, plevel
+    if located then
+        pu, pv = WV.ToMap(loc.X, loc.Y)
+        pz, plevel = loc.Z, State.worldLevel
+        State.lastFix = { u = pu, v = pv, z = pz, level = plevel }
+    end
+    local fix = State.lastFix or WorldCentre()
+    local cu, cv = (pu or fix.u) + State.panU, (pv or fix.v) + State.panV
+    State.located, State.viewU, State.viewV = located, cu, cv
     local halfW, halfH = L.mapW / 2, L.mapH / 2
 
-    local arr = WV.Arrange(WorldLayers, uu, loc.Z, State.worldLevel)
+    local arr = WV.Arrange(WorldLayers, uu, pz or fix.z, plevel or fix.level,
+        (pz or fix.z) == nil and { faint = 0.9 } or nil)   -- no height known at all: no floor is faint
     local shown = 0
     local revealed = {}
     for i, l in ipairs(WorldLayers) do
@@ -1616,7 +1641,8 @@ local function RefreshWorld(ui, pawn)
         x, y = Clamp(x, -halfW + ws, halfW - ws), Clamp(y, -halfH + ws, halfH - ws)
         ww.slot:SetSize({ X = ws, Y = ws })
         ww.slot:SetPosition({ X = x, Y = y })
-        local text = string.format("%d  %.0f m", i, math.sqrt((wp.u - pu) ^ 2 + (wp.v - pv) ^ 2) / 100)
+        local text = located and string.format("%d  %.0f m", i, math.sqrt((wp.u - pu) ^ 2 + (wp.v - pv) ^ 2) / 100)
+            or tostring(i)
         if ww.text ~= text then SetText(ww.tb, text); ww.text = text end
         if ww.size ~= bsize then StyleText(ww.tb, bsize, true, WAYPOINT_COLOR); ww.size = bsize end
         local left = x > halfW - 90   -- near the right edge: label on the left
@@ -1648,7 +1674,8 @@ local function RefreshWorld(ui, pawn)
         x, y = Clamp(x, -halfW + bsz / 2, halfW - bsz / 2), Clamp(y, -halfH + bsz / 2, halfH - bsz / 2)
         wb.slot:SetSize({ X = bsz, Y = bsz })
         wb.slot:SetPosition({ X = x, Y = y })
-        local text = string.format("Bed  %.0f m", math.sqrt((bu - pu) ^ 2 + (bv - pv) ^ 2) / 100)
+        local text = located and string.format("Bed  %.0f m", math.sqrt((bu - pu) ^ 2 + (bv - pv) ^ 2) / 100)
+            or "Bed"
         if wb.text ~= text then SetText(wb.tb, text); wb.text = text end
         if wb.size ~= bsize then StyleText(wb.tb, bsize, true, Bed.color); wb.size = bsize end
         local left = x > halfW - 90
@@ -1665,7 +1692,7 @@ local function RefreshWorld(ui, pawn)
     Show(wb.img, bed and true or false)
     Show(wb.tb, bed and true or false)
 
-    local panned = State.panU ~= 0 or State.panV ~= 0
+    local panned = State.panU ~= 0 or State.panV ~= 0 or not located   -- the cross: where P drops a waypoint
     Show(w.cross[1], panned)
     Show(w.cross[2], panned)
 
@@ -1673,11 +1700,15 @@ local function RefreshWorld(ui, pawn)
     local mx, my = -State.panU * k, -State.panV * k
     local inside = math.abs(mx) <= halfW and math.abs(my) <= halfH
     mx, my = Clamp(mx, -halfW, halfW), L.mapY + Clamp(my, -halfH, halfH)
-    ui.markerSlot:SetPosition({ X = mx, Y = my })
-    ui.marker:SetRenderTransformAngle(WV.Heading(ControlYaw()) + 90)
-    ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
-    Show(ui.marker, true)
-    State.selfX, State.selfY = mx, my
+    if located then
+        ui.markerSlot:SetPosition({ X = mx, Y = my })
+        ui.marker:SetRenderTransformAngle(WV.Heading(ControlYaw()) + 90)
+        ui.marker:SetRenderOpacity(inside and 1.0 or 0.4)
+        State.selfX, State.selfY = mx, my
+    else
+        State.selfX, State.selfY = nil, nil
+    end
+    Show(ui.marker, located)
 
     local shownPlayers = 0
     for _, o in ipairs(State.others) do
@@ -1704,9 +1735,12 @@ local function RefreshWorld(ui, pawn)
     end
     local state = string.format("%d of %d areas mapped  \u{2022}  %d of %d maps found  \u{2022}  %.0f m across",
         revealedCount, areaCount, #OwnedRows(), #MapOrder, span / 100)
+    if not located then
+        state = "No Employee Locator: your position is unknown  \u{2022}  " .. state
+    end
     if shownPlayers > 0 then
         state = state .. string.format("  \u{2022}  %d other player%s", shownPlayers, shownPlayers == 1 and "" or "s")
-    elseif #State.others > 0 and Config.RequirePager ~= "off" and not State.selfPager then
+    elseif located and #State.others > 0 and Config.RequirePager ~= "off" and not State.selfPager then
         state = state .. "  \u{2022}  equip a pager locator to see others"
     end
     -- the keys are listed in the key help box; without it, the main ones go here
@@ -2291,6 +2325,7 @@ end
 -- The facility map's view centre in the map frame: the player, plus the pan.
 local function ViewCentre(pawn)
     local loc = pawn:K2_GetActorLocation()
+    if State.located == false and State.viewU then return State.viewU, State.viewV, nil end   -- no locator
     local pu, pv = WV.ToMap(loc.X, loc.Y)
     return pu + State.panU, pv + State.panV, loc
 end
@@ -2309,7 +2344,7 @@ local function AddWaypoint()
             return
         end
         local u, v, loc = ViewCentre(pawn)
-        local here = State.panU == 0 and State.panV == 0
+        local here = loc and State.panU == 0 and State.panV == 0
         Waypoints[#Waypoints + 1] = { u = u, v = v, z = here and loc.Z or nil }
         SaveWaypoints()
         Log("waypoint %d added", #Waypoints)

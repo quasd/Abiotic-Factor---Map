@@ -73,6 +73,7 @@ Steam Deck: the Linux steps should work in desktop mode, but this has not been t
 | `Del` / `Ctrl+Del` | remove the nearest waypoint / all waypoints |
 | `F7` | other players' nameplates on / off |
 
+- **You need an Employee Locator** (trinket or watch) to see where you are on the map. Without one the map still shows the areas you know, but not you.
 - **What the map shows:** areas you have walked through, and every sector whose paper map you have picked up.
 - **Your bed** shows with a bed icon and its distance. The mod remembers where it last saw it, so it shows from anywhere.
 - **Also marked:** tram lines, weather stop buttons (radiation leak, fog), vehicle and cart recall stations, and keypads. A keypad's name, such as "Class 3 (Hacker T3)", tells you which Keypad Hacker opens it without the code (Class 6: the Gatekey). Zoomed out, it shows just the item, such as "Hacker T3".

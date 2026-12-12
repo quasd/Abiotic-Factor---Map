@@ -59,6 +59,11 @@ Config.OtherPlayerColor = { R = 0.25, G = 1.0, B = 0.55, A = 1.0 }
 -- Pager rule: "both" = you and the other player must carry a pager item,
 -- "self" = only you, "off" = always show other players.
 Config.RequirePager = "both"
+-- Your own position: without an Employee Locator (Config.PagerItems, carried
+-- anywhere in Config.PagerInventories) the facility map does not show where
+-- you are: no marker, no distances, and the view stays where you last had one.
+-- false = always show your position.
+Config.MapNeedsLocator = true
 -- The game has no "pager" item itself (all GATE staff carry one); these items
 -- detect pagers: the Employee Locator trinket (row trinket_friendfinder) and the Employee Locator Watch.
 Config.PagerItems = { "trinket_friendfinder", "watch_employeelocator" }

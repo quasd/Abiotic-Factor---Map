@@ -331,6 +331,7 @@ local function boxesOverlap(a, b)
 end
 
 dofile(scripts .. "/main.lua")
+package.loaded["config"].MapNeedsLocator = false   -- the locator rule has its own section below
 assert(binds["KEY_M"], "toggle bound")
 assert(binds["KEY_F9+MOD_CONTROL"], "debug bound")
 for _, k in ipairs({ "KEY_O", "KEY_F8", "KEY_RETURN" }) do
@@ -886,6 +887,53 @@ do
     wtxt = wf:read("a"); wf:close()
     assert(not wtxt:find("{ u = ", 1, true), "cleared waypoints saved")
 
+    -- Without an Employee Locator the map does not show where you are
+    do
+        local C = package.loaded["config"]
+        C.MapNeedsLocator = true
+        World.selfEquip = { "trinket_friendfinder" }
+        frames(15)
+        local marker = created[mapBase + 7]
+        assert(visible(marker), "with a locator: your marker")
+        local p0 = slotCall(imgs[1], "SetPosition")
+        World.selfEquip = {}
+        frames(15)
+        assert(not visible(marker), "no locator: no marker")
+        assert(visible(cross), "no locator: the cross marks where P drops a waypoint")
+        local st
+        for i = #created, 1, -1 do
+            local t = lastText(created[i])
+            if t and t:find("areas mapped") then st = t; break end
+        end
+        assert(st and st:find("^No Employee Locator"), "status says the position is unknown: " .. tostring(st))
+        -- walking does not move the view: it stays where the locator was last carried
+        World.loc = { X = 300, Y = -400, Z = 100 }
+        frames(15)
+        local p1 = slotCall(imgs[1], "SetPosition")
+        assert(math.abs(p1.X - p0.X) < 1e-6 and math.abs(p1.Y - p0.Y) < 1e-6, "view stays at the last fix")
+        -- a waypoint goes at the view centre (the last fix), without your height, and shows no distance
+        press("KEY_P"); frame()
+        local wlabel
+        for i = #created, 1, -1 do
+            if lastText(created[i]) == "1" then wlabel = created[i]; break end
+        end
+        assert(wlabel and visible(wlabel), "waypoint number without a distance")
+        local wf2 = assert(io.open(tmp .. "/AbioticMap/waypoints.lua"))
+        local wt = wf2:read("a"); wf2:close()
+        assert(wt:find("{ u = 0, v = 0 }", 1, true), "waypoint at the last fix, no z: " .. wt)
+        press("KEY_DEL+MOD_CONTROL"); frame()
+        -- carrying it again: marker back, the view follows you
+        World.selfEquip = { "watch_employeelocator" }
+        frames(15)
+        assert(visible(marker) and not visible(cross), "locator again: marker back")
+        local p2 = slotCall(imgs[1], "SetPosition")
+        assert(math.abs(p2.X - p0.X) > 1, "view follows you again")
+        World.loc = { X = 0, Y = 0, Z = 100 }
+        World.selfEquip = {}
+        C.MapNeedsLocator = false
+        frames(15)
+    end
+
     -- Bed: CurrentBed of your character, remembered in bed.lua
     local function bedFile()
         local f = io.open(tmp .. "/AbioticMap/bed.lua")
@@ -998,7 +1046,7 @@ do
     assert(visible(imgs[3]), "lab revealed after visiting")
     assert(visible(imgs[1]), "office1 still shown (faint)")
     local c = lastCall(imgs[1].__name, "SetColorAndOpacity")
-    assert(c and math.abs(c.args[1].A - 0.4) < 1e-6, "other level faint")
+    assert(c and math.abs(c.args[1].A - 0.4) < 1e-6, "other level faint: " .. tostring(c and c.args[1].A))
     local f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
     local txt = f:read("a"); f:close()
     assert(txt:find("Facility_Lab", 1, true), "visit saved")
