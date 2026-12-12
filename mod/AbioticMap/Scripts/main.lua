@@ -3625,12 +3625,9 @@ function State.SkyFix.Ensure()
         owner:FinishAddComponent(comp, false, xf)
         f.comp = comp
         State.SkyFix.Mirror()
-        -- The copy is now the newest sky light, so it is the one drawn. Recreate the
-        -- main one (hide and show in the same frame) so it is drawn again; the
-        -- copy keeps the scene from being without a sky light meanwhile.
-        main:SetVisibility(false, false)
-        main:SetVisibility(true, false)
-        if f.vis == false then main:SetVisibility(false, false) end
+        -- The copy is now the newest sky light, so it is the one drawn; it matches
+        -- the main one. (Hiding and showing the main one to put it back on top
+        -- rebuilt all draw commands once: a 380 ms hitch.)
         Log("sky light: stand-in added%s", #missed > 0 and (" (not copied: " .. table.concat(missed, ", ") .. ")") or "")
     end)
     if not ok then
