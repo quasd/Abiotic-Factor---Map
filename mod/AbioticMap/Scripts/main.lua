@@ -1874,7 +1874,7 @@ local function RefreshWorld(ui, pawn)
                 Show(bt.img, on)
                 -- an opened keypad: grey, no name (nothing left to unlock)
                 local open = on and bt.b.kind == "keypad" and Keypads.IsOpen(bt.b)
-                if on and bt.open ~= open then
+                if on and bt.b.kind == "keypad" and bt.open ~= open then
                     bt.img:SetColorAndOpacity(open and BUTTON_COLOR.keypad_open or BUTTON_COLOR.keypad)
                     bt.open = open
                 end

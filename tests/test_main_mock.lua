@@ -767,6 +767,10 @@ do
     local wxBtn, wxTxt = created[ci + 13], created[ci + 14]
     local cartBtn, cartTxt = created[ci + 15], created[ci + 16]
     assert(visible(vehBtn) and visible(vehTxt), "vehicle recall in the found office1 shown")
+    do   -- each marker keeps its legend colour once shown (not the keypad orange)
+        local c = lastCall(vehBtn.__name, "SetColorAndOpacity").args[1]
+        assert(c.R == 0.75 and c.G == 0.95, "vehicle recall marker green, as in the legend")
+    end
     assert(lastText(vehTxt) == "Vehicle recall", "vehicle label: " .. tostring(lastText(vehTxt)))
     assert(not visible(wxBtn) and not visible(wxTxt), "weather button in the unvisited lab hidden")
     assert(lastText(wxTxt) == "Ends Radiation leak", "weather label: " .. tostring(lastText(wxTxt)))
