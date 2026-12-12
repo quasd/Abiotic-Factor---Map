@@ -939,6 +939,16 @@ do
     press("KEY_PAGE_UP"); frame()
     assert(visible(vehTxt) and lastText(vehTxt) == "Vehicle recall", "full recall name when zoomed in")
     press("KEY_PAGE_DOWN"); Cb.WorldMapButtonLabelSpan = nil; frame()
+    -- names shrink as you zoom out past WorldMapButtonLabelSpan (here: the whole span is past it)
+    do
+        local function fsize(tb) return lastCall(tb.__name, "SetFont").args[1].Size end
+        local s1, sv = fsize(labels[1]), fsize(vehTxt)
+        Cb.WorldMapButtonLabelSpan = 2500; frame()
+        assert(fsize(labels[1]) < s1 and fsize(vehTxt) < sv,
+            string.format("zoomed out, smaller names: sector %s -> %s, button %s -> %s", s1, fsize(labels[1]), sv, fsize(vehTxt)))
+        Cb.WorldMapButtonLabelSpan = nil; frame()
+        assert(fsize(labels[1]) == s1, "back to full size")
+    end
     local mapW = slotCall(clip, "SetSize").X
     local function size1() return slotCall(imgs[1], "SetSize").X end
     -- span clamps to the layers' extent: max(6000, 2 * 2000) * 1.05

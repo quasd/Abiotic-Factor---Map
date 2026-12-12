@@ -1348,9 +1348,10 @@ local function BuildWorld(ui)
         local tb = NewWidget("/Script/UMG.TextBlock", tree)
         local slot = Place(w.clip, tb, 1000)
         slot:SetAutoSize(true)
-        SetText(tb, MapsByRow[lb.row] and MapsByRow[lb.row].Name or lb.row)
+        local text = MapsByRow[lb.row] and MapsByRow[lb.row].Name or lb.row
+        SetText(tb, text)
         Show(tb, false)
-        w.labels[i] = { tb = tb, slot = slot, row = lb.row, u = lb.u, v = lb.v }
+        w.labels[i] = { tb = tb, slot = slot, row = lb.row, u = lb.u, v = lb.v, text = text }
     end
     -- Tram: one tinted strip per track segment (its angle never changes) and a
     -- small diamond per station. Each shows once a level near it is revealed.
@@ -1510,9 +1511,13 @@ local function RefreshWorld(ui, pawn)
 
     -- Legend in the bottom-left corner; button names keep clear of it.
     local size = math.floor(Clamp(L.textSize, 8, 13))
-    local bsize = math.max(size - 2, 8)
-    Legend.Refresh(w.legend, halfW, halfH, bsize)
-    KeyHelp.Refresh(w.keyHelp, halfW, halfH, bsize)
+    local boxSize = math.max(size - 2, 8)
+    Legend.Refresh(w.legend, halfW, halfH, boxSize)
+    KeyHelp.Refresh(w.keyHelp, halfW, halfH, boxSize)
+    -- Names on the map shrink as you zoom out (down to 7 pt), so they do not crowd it.
+    local zs = Clamp(math.sqrt((Config.WorldMapButtonLabelSpan or 9000) / span), 0.55, 1)
+    local nameSize = math.max(7, math.floor(size * zs + 0.5))         -- sector names
+    local bsize = math.max(7, math.floor((size - 2) * zs + 0.5))      -- button, waypoint and bed names
     local taken = {}   -- screen boxes already used by a button name or a box: { x1, y1, x2, y2 }
     if State.legend and w.legend.boxW then
         taken[#taken + 1] = { -halfW, halfH - 6 - w.legend.boxH, -halfW + 6 + w.legend.boxW, halfH }
@@ -1525,6 +1530,24 @@ local function RefreshWorld(ui, pawn)
             if x1 < t[3] and x2 > t[1] and y1 < t[4] and y2 > t[2] then return false end
         end
         return true
+    end
+
+    -- Sector names at their centre (found sectors only); drawn before button names.
+    for _, lb in ipairs(w.labels) do
+        local x, y = (lb.u - cu) * k, (lb.v - cv) * k
+        local on = IsRevealed(lb.row) and math.abs(x) < halfW - 40 and math.abs(y) < halfH - 10
+        if on then
+            -- styled per label: a label first shown later (pan, zoom, new map) needs it too
+            if lb.size ~= nameSize then
+                StyleText(lb.tb, nameSize, true, Style.Title)
+                lb.size = nameSize
+            end
+            lb.slot:SetPosition({ X = x, Y = y })
+            local hw = utf8.len(lb.text) * nameSize * PT * GLYPH_W / 2
+            local hh = nameSize * PT * LINE_H / 2
+            taken[#taken + 1] = { x - hw, y - hh, x + hw, y + hh }   -- button names keep clear
+        end
+        Show(lb.tb, on)
     end
 
     -- Buttons in revealed levels. Zoomed in, each is named in full; zoomed out,
@@ -1645,21 +1668,6 @@ local function RefreshWorld(ui, pawn)
     local panned = State.panU ~= 0 or State.panV ~= 0
     Show(w.cross[1], panned)
     Show(w.cross[2], panned)
-
-    -- Sector names at their centre (found sectors only).
-    for _, lb in ipairs(w.labels) do
-        local x, y = (lb.u - cu) * k, (lb.v - cv) * k
-        local on = IsRevealed(lb.row) and math.abs(x) < halfW - 40 and math.abs(y) < halfH - 10
-        if on then
-            -- styled per label: a label first shown later (pan, zoom, new map) needs it too
-            if lb.size ~= size then
-                StyleText(lb.tb, size, true, Style.Title)
-                lb.size = size
-            end
-            lb.slot:SetPosition({ X = x, Y = y })
-        end
-        Show(lb.tb, on)
-    end
 
     -- The player: at the centre unless the view is panned (then clamped, dimmed).
     local mx, my = -State.panU * k, -State.panV * k
