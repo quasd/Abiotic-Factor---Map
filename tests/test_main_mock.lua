@@ -64,6 +64,7 @@ local calls = {}      -- log of method calls: {obj=name, m=method, args}
 local function record(name, m, ...) calls[#calls + 1] = { obj = name, m = m, args = { ... } } end
 
 local Obj = {}
+local slotParent = {}   -- child widget name -> the canvas it was added to
 local function MockObj(name, fields)
     nextAddr = nextAddr + 1
     local o = fields or {}
@@ -77,7 +78,10 @@ Obj.__index = function(self, k)
     -- any other method: record and return a generic mock (e.g. canvas slot)
     return function(s, ...)
         record(rawget(s, "__name"), k, ...)
-        if k == "AddChildToCanvas" then return MockObj("CanvasPanelSlot:" .. rawget(..., "__name")) end
+        if k == "AddChildToCanvas" then
+            slotParent[rawget(..., "__name")] = rawget(s, "__name")
+            return MockObj("CanvasPanelSlot:" .. rawget(..., "__name"))
+        end
         return nil
     end
 end
@@ -229,7 +233,7 @@ local known = {
             for _, o in ipairs(others) do if not rawget(o, "__dead") then list[#list + 1] = o end end
             return { PlayerArray = { ForEach = function(_, fn)
                 for i, p in ipairs(list) do fn(i, { get = function() return { PawnPrivate = p } end }) end
-            end }, WorldFlags = { ForEach = function(_, fn)
+            end }, WorldFlags = { GetArrayNum = function() return #(World.flags or {}) end, ForEach = function(_, fn)
                 for i, f in ipairs(World.flags or {}) do fn(i, { get = function() return { RowName = FNameMock(f) } end }) end
             end } }
         end,
@@ -359,6 +363,11 @@ local function lastCall(objPrefix, method)
 end
 local function slotCall(w, method)
     local c = lastCall("CanvasPanelSlot:" .. w.__name, method)
+    if c and method == "SetPosition" and slotParent[w.__name] then
+        -- as seen: plus the parent canvas's translation (the map content moves that way)
+        local t = lastCall(slotParent[w.__name], "SetRenderTranslation")
+        if t then return { X = c.args[1].X + t.args[1].X, Y = c.args[1].Y + t.args[1].Y } end
+    end
     return c and c.args[1]
 end
 -- Screen rectangle of a centre-anchored, centre-aligned child (Slate units).
@@ -1364,14 +1373,19 @@ do
         local function axis(v) return { get = function() return v end } end
         local p0 = pos1()
         local function shift() local c = lastCall(content.__name, "SetRenderTranslation"); return c and c.args[1] end
+        local sh0 = shift() or { X = 0, Y = 0 }
+        local function rawPos() return lastCall("CanvasPanelSlot:" .. imgs[1].__name, "SetPosition").args[1] end
+        local raw0 = rawPos()
         turn(pawn, axis(3))   -- shifted at once, before any refresh
         local sh = shift()
-        assert(sh and sh.X < -1 and math.abs(sh.Y) < 1e-6, "mouse right: contents shift left in the same frame")
+        assert(sh and sh.X - sh0.X < -1 and math.abs(sh.Y - sh0.Y) < 1e-6, "mouse right: contents shift left in the same frame")
         local mk = lastCall(R.marker.__name, "SetRenderTranslation")
-        assert(mk and math.abs(mk.args[1].X - sh.X) < 1e-6, "your marker shifts with the map")
+        assert(mk and math.abs(mk.args[1].X - (sh.X - sh0.X)) < 1e-6, "your marker shifts with the map")
         turn(pawn, axis(2)); look(pawn, axis(-4)); frame(); frame()
-        sh = shift()
-        assert(sh and sh.X == 0 and sh.Y == 0, "a full refresh redraws at the new pan and clears the shift")
+        mk = lastCall(R.marker.__name, "SetRenderTranslation")
+        assert(mk.args[1].X == 0 and mk.args[1].Y == 0, "a full refresh redraws your marker at the new pan")
+        local raw1 = rawPos()
+        assert(raw1.X == raw0.X and raw1.Y == raw0.Y, "panning moves the content, not each map piece")
         local p1 = pos1()
         assert(p1.X < p0.X - 1 and p1.Y > p0.Y + 1, "mouse right and up: the view moves right and up")
         press("KEY_HOME"); frame()
@@ -1581,6 +1595,31 @@ do
     press("KEY_M"); frame()
 end
 
+-- Walking with the map open moves the content, not each widget on it
+do
+    press("KEY_M"); frames(3)
+    local loc0 = World.loc
+    local n0 = #calls
+    for i = 1, 10 do
+        World.loc = { X = loc0.X + 150 * i, Y = loc0.Y - 80 * i, Z = loc0.Z }
+        frame()
+    end
+    local moved, inContent = 0, 0
+    for i = n0 + 1, #calls do
+        local c = calls[i]
+        if c.m == "SetPosition" then
+            local child = c.obj:match("^CanvasPanelSlot:(.*)$")
+            if child and slotParent[child] and lastCall(slotParent[child], "SetRenderTranslation") then
+                moved = moved + 1
+            end
+        end
+    end
+    realPrint("walking 10 frames: " .. moved .. " content position calls")
+    assert(moved <= 20, "walking repositions map widgets: " .. moved)
+    World.loc = loc0
+    press("KEY_M"); frame()
+end
+
 -- Quests: the active ones listed in the top-left, a star at the waypoint
 do
     local function shownText(t)
@@ -1599,7 +1638,7 @@ do
         if w.__class == "Image" and visible(w) and tostring((lastCall(w.__name, "SetBrushFromTexture") or { args = { {} } }).args[1].__name):find("icon_star", 1, true) then star = w end
     end
     assert(star, "star at the quest waypoint")
-    World.flags = { "s_main", "d_main", "s_sub", "d_sub" }
+    World.flags = { "s_main", "s_sub", "s_talk", "d_talk", "d_main", "d_sub" }
     frames(60)
     assert(not shownText("Objectives") and not shownText("Find the exit"), "all done: no quest box")
     assert(not visible(star), "all done: star hidden")

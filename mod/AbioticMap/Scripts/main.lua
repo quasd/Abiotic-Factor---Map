@@ -1615,6 +1615,7 @@ local function ResetWorldState()
     if Valid(State.widget) then pcall(function() State.widget:RemoveFromParent() end) end
     State.widget, State.ui = nil, nil
     State.detectedRow, State.level = nil, nil
+    Quests.count, State.anchor = nil, nil   -- flags and map widgets are per world
     State.lastFix, State.located, State.viewU, State.viewV = nil, nil, nil, nil   -- a fix is per world
     Keypads.set = nil
     State.worldLevel = nil
@@ -1977,10 +1978,16 @@ end
 
 -- Active quests from the world flags; a quest's active sub-quests follow it.
 function Quests.Update(pawn)
-    if Config.WorldMapQuests == false then Quests.active = {} return end
+    if Config.WorldMapQuests == false then Quests.active, Quests.count = {}, nil return end
+    -- Reading the flags costs ~10 ms (one call per flag): only when their
+    -- number changed (flags are added as the story goes on).
+    local arr = Find("/Script/Engine.Default__GameplayStatics"):GetGameState(pawn).WorldFlags
+    local count = arr:GetArrayNum()
+    if count == Quests.count then return end
+    Quests.count = count
     local flags, n = {}, 0
-    Find("/Script/Engine.Default__GameplayStatics"):GetGameState(pawn).WorldFlags:ForEach(function(_, e)
-        local s = ToStr(e:get())
+    arr:ForEach(function(_, e)
+        local s = ToStr(e:get().RowName)
         if s then flags[s] = true; n = n + 1 end
     end)
     local byRow, parent = {}, {}
@@ -2206,18 +2213,30 @@ end
 
 -- Shift the map contents and the player markers by (dx, dy) without a full
 -- refresh (mouse panning between refreshes); RefreshWorld sets it back to 0.
+-- Content sits at the anchor's translation (State.tx, ty) plus (dx, dy), the
+-- mouse pan since the last refresh; the player markers (outside the content)
+-- only get (dx, dy).
 local function SetPanShift(ui, dx, dy)
     local w = ui.world
     if not w or not Valid(w.content) then return end
-    if w.shiftX == dx and w.shiftY == dy then return end
-    w.shiftX, w.shiftY = dx, dy
+    local cx, cy = (State.tx or 0) + dx, (State.ty or 0) + dy
+    if w.shiftX ~= cx or w.shiftY ~= cy then
+        w.shiftX, w.shiftY = cx, cy
+        pcall(function() w.content:SetRenderTranslation({ X = cx, Y = cy }) end)
+    end
+    if w.mShiftX == dx and w.mShiftY == dy then return end
+    w.mShiftX, w.mShiftY = dx, dy
     local t = { X = dx, Y = dy }
-    pcall(function() w.content:SetRenderTranslation(t) end)
     pcall(function() ui.marker:SetRenderTranslation(t) end)
     for _, pl in ipairs(ui.players or {}) do
         pcall(function() pl.marker:SetRenderTranslation(t); pl.label:SetRenderTranslation(t) end)
     end
 end
+-- Place a content widget at view position (x, y). Content positions are kept
+-- relative to a fixed anchor (set again only on zoom), and the view moves by
+-- translating the content: moving the view (panning, walking) changes one
+-- translation instead of every widget's position.
+function State.CPos(slot, x, y) State.Pos(slot, x - State.tx, y - State.ty) end
 
 local function RefreshWorld(ui, pawn)
     local L = State.layout
@@ -2245,6 +2264,12 @@ local function RefreshWorld(ui, pawn)
     local cu, cv = (pu or fix.u) + State.panU, (pv or fix.v) + State.panV
     State.located, State.viewU, State.viewV = located, cu, cv
     -- Everything below is placed for this pan: undo any per-frame shift.
+    local A = State.anchor
+    if not A or A.k ~= k or A.w ~= w or math.abs((cu - A.u) * k) + math.abs((cv - A.v) * k) > 50000 then
+        A = { u = cu, v = cv, k = k, w = w }
+        State.anchor = A
+    end
+    State.tx, State.ty = -(cu - A.u) * k, -(cv - A.v) * k
     State.drawn = { u = State.panU, v = State.panV, k = k }
     SetPanShift(ui, 0, 0)
     local halfW, halfH = L.mapW / 2, L.mapH / 2
@@ -2267,7 +2292,7 @@ local function RefreshWorld(ui, pawn)
                 lw.lit = true
             end
             State.Size(lw.slot, sw, sh)
-            State.Pos(lw.slot, x, y)
+            State.CPos(lw.slot, x, y)
             if lw.z ~= arr[i].z then lw.slot:SetZOrder(arr[i].z); lw.z = arr[i].z end
             if lw.alpha ~= a then
                 lw.alpha = a
@@ -2280,7 +2305,7 @@ local function RefreshWorld(ui, pawn)
     -- Nothing loaded this update: preload the revealed layer nearest the view,
     -- so panning finds it ready. Its image holds it (unreferenced textures are
     -- garbage collected).
-    if State.texLoads > 0 then
+    if State.texLoads > 0 and State.tick % 6 == 0 then   -- spread out: each load stalls a frame
         local best, bestD
         for i, l in ipairs(WorldLayers) do
             if revealed[i] and not WorldTexFailed[i] and not w.layers[i].lit then
@@ -2308,7 +2333,7 @@ local function RefreshWorld(ui, pawn)
         local on = tramOn and math.abs(x) - len / 2 < halfW and math.abs(y) - len / 2 < halfH and near(sg.layers)
         if on then
             State.Size(sg.slot, len + th, th)   -- + th closes the joints
-            State.Pos(sg.slot, x, y)
+            State.CPos(sg.slot, x, y)
         end
         Show(sg.img, on)
     end
@@ -2319,10 +2344,10 @@ local function RefreshWorld(ui, pawn)
         if on then
             local sz = st.icon and ds * 1.8 or ds
             State.Size(st.slot, sz, sz)
-            State.Pos(st.slot, x, y)
+            State.CPos(st.slot, x, y)
             if st.plate then
                 State.Size(st.plateSlot, sz * 1.15, sz * 1.15)
-                State.Pos(st.plateSlot, x, y)
+                State.CPos(st.plateSlot, x, y)
             end
         end
         Show(st.img, on)
@@ -2372,7 +2397,7 @@ local function RefreshWorld(ui, pawn)
                 StyleText(lb.tb, nameSize, true, Style.Title, nil, true)
                 lb.size = nameSize
             end
-            State.Pos(lb.slot, x, y)
+            State.CPos(lb.slot, x, y)
             local hw = utf8.len(lb.text) * nameSize * PT * GLYPH_W / 2
             local hh = nameSize * PT * LINE_H / 2
             taken[#taken + 1] = { x - hw, y - hh, x + hw, y + hh }   -- button names keep clear
@@ -2402,7 +2427,7 @@ local function RefreshWorld(ui, pawn)
                 local off = (sz + bs) / 2   -- marker centre to name
                 if on then
                     State.Size(bt.slot, sz, sz)
-                    State.Pos(bt.slot, x, y)
+                    State.CPos(bt.slot, x, y)
                 end
                 Show(bt.img, on)
                 local open = on and bt.b.kind == "keypad" and Keypads.IsOpen(bt.b)
@@ -2432,7 +2457,7 @@ local function RefreshWorld(ui, pawn)
                         Align(bt.tslot, bt.tb, left and 1 or 0, 0.5)
                         bt.left = left
                     end
-                    State.Pos(bt.tslot, left and x - off or x + off, y)
+                    State.CPos(bt.tslot, left and x - off or x + off, y)
                 end
                 Show(bt.tb, label)
             end
@@ -2459,7 +2484,7 @@ local function RefreshWorld(ui, pawn)
         local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
         x, y = Clamp(x, -halfW + ws, halfW - ws), Clamp(y, -halfH + ws, halfH - ws)
         State.Size(ww.slot, ws, ws)
-        State.Pos(ww.slot, x, y)
+        State.CPos(ww.slot, x, y)
         local text = located and string.format("%d  %.0f m", i, math.sqrt((wp.u - pu) ^ 2 + (wp.v - pv) ^ 2) / 100)
             or tostring(i)
         if ww.text ~= text then SetText(ww.tb, text); ww.text = text end
@@ -2469,7 +2494,7 @@ local function RefreshWorld(ui, pawn)
             Align(ww.tslot, ww.tb, left and 1 or 0, 0.5)
             ww.left = left
         end
-        State.Pos(ww.tslot, left and x - ws or x + ws, y)
+        State.CPos(ww.tslot, left and x - ws or x + ws, y)
         local op = inside and 1.0 or 0.5
         if ww.op ~= op then
             ww.img:SetRenderOpacity(op); ww.tb:SetRenderOpacity(op); ww.op = op
@@ -2492,7 +2517,7 @@ local function RefreshWorld(ui, pawn)
         local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
         x, y = Clamp(x, -halfW + bsz / 2, halfW - bsz / 2), Clamp(y, -halfH + bsz / 2, halfH - bsz / 2)
         State.Size(wb.slot, bsz, bsz)
-        State.Pos(wb.slot, x, y)
+        State.CPos(wb.slot, x, y)
         local text = located and string.format("Bed  %.0f m", math.sqrt((bu - pu) ^ 2 + (bv - pv) ^ 2) / 100)
             or "Bed"
         if wb.text ~= text then SetText(wb.tb, text); wb.text = text end
@@ -2502,7 +2527,7 @@ local function RefreshWorld(ui, pawn)
             Align(wb.tslot, wb.tb, left and 1 or 0, 0.5)
             wb.left = left
         end
-        State.Pos(wb.tslot, left and x - bsz / 2 - 2 or x + bsz / 2 + 2, y)
+        State.CPos(wb.tslot, left and x - bsz / 2 - 2 or x + bsz / 2 + 2, y)
         local op = inside and 1.0 or 0.5
         if wb.op ~= op then
             wb.img:SetRenderOpacity(op); wb.tb:SetRenderOpacity(op); wb.op = op
@@ -2533,7 +2558,7 @@ local function RefreshWorld(ui, pawn)
         local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
         x, y = Clamp(x, -halfW + gsz / 2, halfW - gsz / 2), Clamp(y, -halfH + gsz / 2, halfH - gsz / 2)
         State.Size(wg.slot, gsz, gsz)
-        State.Pos(wg.slot, x, y)
+        State.CPos(wg.slot, x, y)
         local text = located and string.format("Bag  %.0f m", math.sqrt((gu - pu) ^ 2 + (gv - pv) ^ 2) / 100)
             or "Bag"
         if wg.text ~= text then SetText(wg.tb, text); wg.text = text end
@@ -2543,7 +2568,7 @@ local function RefreshWorld(ui, pawn)
             Align(wg.tslot, wg.tb, left and 1 or 0, 0.5)
             wg.left = left
         end
-        State.Pos(wg.tslot, left and x - gsz / 2 - 2 or x + gsz / 2 + 2, y)
+        State.CPos(wg.tslot, left and x - gsz / 2 - 2 or x + gsz / 2 + 2, y)
         local op = inside and 1.0 or 0.5
         if wg.op ~= op then
             wg.img:SetRenderOpacity(op); wg.tb:SetRenderOpacity(op); wg.op = op
@@ -2579,7 +2604,7 @@ local function RefreshWorld(ui, pawn)
             local inside = math.abs(x) <= halfW and math.abs(y) <= halfH
             x, y = Clamp(x, -halfW + qsz / 2, halfW - qsz / 2), Clamp(y, -halfH + qsz / 2, halfH - qsz / 2)
             State.Size(wg.slot, qsz, qsz)
-            State.Pos(wg.slot, x, y)
+            State.CPos(wg.slot, x, y)
             local text = located and string.format("%s  %.0f m", a.q.text, math.sqrt((sp.u - pu) ^ 2 + (sp.v - pv) ^ 2) / 100)
                 or a.q.text
             if wg.text ~= text then SetText(wg.tb, text); wg.text = text end
@@ -2589,7 +2614,7 @@ local function RefreshWorld(ui, pawn)
                 Align(wg.tslot, wg.tb, left and 1 or 0, 0.5)
                 wg.left = left
             end
-            State.Pos(wg.tslot, left and x - qsz / 2 - 2 or x + qsz / 2 + 2, y)
+            State.CPos(wg.tslot, left and x - qsz / 2 - 2 or x + qsz / 2 + 2, y)
             local op = inside and 1.0 or 0.5
             if wg.op ~= op then
                 wg.img:SetRenderOpacity(op); wg.tb:SetRenderOpacity(op); wg.op = op
@@ -2635,7 +2660,7 @@ local function RefreshWorld(ui, pawn)
                 wg.vendor, wg.size = e.vendor, nil
             end
             State.Size(wg.slot, nsz, nsz)
-            State.Pos(wg.slot, x, y)
+            State.CPos(wg.slot, x, y)
             local op = e.met and 1.0 or 0.6
             if wg.op ~= op then
                 wg.img:SetRenderOpacity(op); wg.tb:SetRenderOpacity(op); wg.op = op
@@ -2650,7 +2675,7 @@ local function RefreshWorld(ui, pawn)
                 Align(wg.tslot, wg.tb, left and 1 or 0, 0.5)
                 wg.left = left
             end
-            State.Pos(wg.tslot, left and x - nsz / 2 - 2 or x + nsz / 2 + 2, y)
+            State.CPos(wg.tslot, left and x - nsz / 2 - 2 or x + nsz / 2 + 2, y)
             Show(wg.img, true)
             Show(wg.tb, true)
         end
