@@ -16,6 +16,49 @@ local function Log(fmt, ...)
     print(TAG .. (ok and msg or tostring(fmt)) .. "\n")
 end
 
+-- GameThread(fn[, key]): run fn on the game thread, once a frame.
+-- UE4SS's ExecuteInGameThread runs its queue from a ProcessEvent hook, on whatever
+-- thread calls ProcessEvent, engine worker threads (thread-safe animation) included.
+-- Objects made there get the Async flag, are never garbage collected and keep the old
+-- world alive on travel: "Fatal world leaks detected ... WidgetComponent ... (async)".
+-- So the mod's work runs from the player controller's ReceiveTick (game thread, every
+-- frame); ExecuteInGameThread only registers that hook. A key keeps one call queued.
+do
+    local TICK = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:ReceiveTick"
+    local q, keys, hooked, pending, nextTry, failLogged = {}, {}, false, false, 0, false
+    local function Drain()
+        if #q == 0 then return end
+        local run = q
+        q, keys = {}, {}
+        for i = 1, #run do
+            local ok, err = pcall(run[i])
+            if not ok then Log("game thread task: %s", tostring(err)) end
+        end
+    end
+    function GameThreadPending() return #q end
+    function GameThread(fn, key)
+        if key then
+            if keys[key] then return end
+            keys[key] = true
+        end
+        q[#q + 1] = fn
+        if hooked or pending or os.clock() < nextTry then return end
+        pending = true
+        ExecuteInGameThread(function()   -- registers a hook, creates no objects
+            pending = false
+            if hooked then return end
+            nextTry = os.clock() + 1
+            local ok, err = pcall(RegisterHook, TICK, Drain)
+            hooked = ok
+            if ok then Log("game thread: running on the player controller tick")
+            elseif not failLogged then
+                failLogged = true   -- the class loads with the first game world
+                Log("game thread: waiting for the player controller (%s)", tostring(err))
+            end
+        end)
+    end
+end
+
 ------------------------------------------------------------------------------
 -- Paths and map data
 ------------------------------------------------------------------------------
@@ -3352,7 +3395,7 @@ end
 local function QueuePlates()
     if Plates.queued then return end
     Plates.queued = true
-    ExecuteInGameThread(function()
+    GameThread(function()
         local ok, err = State.Timed("nameplates", RefreshPlates)
         if not ok then
             Plates.queued = false
@@ -3364,7 +3407,7 @@ end
 local function QueueRefresh()
     if State.refreshQueued then return end
     State.refreshQueued = true
-    ExecuteInGameThread(function()
+    GameThread(function()
         local ok, err = State.Timed("map update", Refresh)
         if not ok then
             State.refreshQueued = false
@@ -3378,7 +3421,7 @@ end
 -- One step per call, each in its own frame (together they stalled one frame
 -- by 30-40 ms): "area", "bed", "bag" or "npcs".
 local function QueueExplore(step)
-    ExecuteInGameThread(function()
+    GameThread(function()
         local pawn = GetPawn()
         if not pawn then return end
         if step == "area" then
@@ -3396,7 +3439,7 @@ local function QueueExplore(step)
             t.errLogged = true
             Log("%s: %s", step, tostring(err))
         end
-    end)
+    end, "explore " .. step)
 end
 
 -- Sky light watch (diagnostic, Config.LogSkyLight). Area changes stall 100-200 ms when
@@ -3457,7 +3500,7 @@ local function StartLoop()
         n = n + 1
         -- Hitch log: a gap between game-thread runs means a stalled frame.
         if Config.LogHitches ~= false then
-            ExecuteInGameThread(function()
+            GameThread(function()
                 local now = os.clock()
                 local gap = State.gtLast and (now - State.gtLast) * 1000 - Config.UpdateIntervalMs
                 State.gtLast = now
@@ -3466,13 +3509,13 @@ local function StartLoop()
                     Log("hitch: ~%.0f ms frame (mod %.0f ms; area %s)", gap, State.modMs, tostring(State.level))
                 end
                 State.modMs = 0
-            end)
+            end, "hitch")
         end
         if not State.engineSet and (n - 1) % every == 0 then
-            ExecuteInGameThread(function() State.Timed("engine settings", State.ApplyEngineSettings) end)
+            GameThread(function() State.Timed("engine settings", State.ApplyEngineSettings) end, "engine")
         end
         if not State.Sky.hooked and State.Sky.tries < 5 and Config.LogSkyLight == true and (n - 1) % every == 0 then
-            ExecuteInGameThread(State.Sky.Hook)
+            GameThread(State.Sky.Hook, "sky")
         end
         if State.visible then QueueRefresh()
         else
@@ -3499,14 +3542,14 @@ local function SetVisible(on)
     Wheel.ticks, Wheel.keep, Wheel.last = 0, nil, nil
     if on then
         if Config.WorldMapRecentreOnOpen ~= false then State.panU, State.panV = 0, 0 end   -- open centred on you
-        ExecuteInGameThread(HideAll3D)    -- the map covers the 3D view
+        GameThread(HideAll3D)    -- the map covers the 3D view
         State.tick = 0
         StartLoop()
         QueueRefresh()
     else
         -- Keep the widget (collapsed) and reuse it on the next show; it is only
         -- rebuilt when it became invalid (new world).
-        ExecuteInGameThread(function()
+        GameThread(function()
             if not State.visible then MouseRelease() end
             if Valid(State.widget) and not State.visible then
                 pcall(function() State.widget:SetVisibility(VIS_COLLAPSED) end)
@@ -3520,7 +3563,7 @@ local function ToggleNameplates()
     Plates.on = not Plates.on
     Log("nameplates %s", Plates.on and "on" or "off")
     if Plates.on then StartLoop()
-    else ExecuteInGameThread(HidePlates) end
+    else GameThread(HidePlates) end
 end
 
 -- Facility map zoom: step < 0 zooms in.
@@ -3566,7 +3609,7 @@ local function OnWheel(step)
         Wheel.keep = Wheel.keep or Wheel.last or HotbarIndex(pawn)
         Wheel.ticks = WHEEL_HOLD
         Zoom(step)
-        ExecuteInGameThread(function() pcall(RestoreHotbar, GetPawn()) end)
+        GameThread(function() pcall(RestoreHotbar, GetPawn()) end)
     end
 end
 
@@ -3724,7 +3767,7 @@ end
 
 local function AddWaypoint()
     if not WaypointKeysActive() then return end
-    ExecuteInGameThread(function()
+    GameThread(function()
         local pawn = GetPawn()
         if not pawn then return end
         if #Waypoints >= MAX_WAYPOINTS then
@@ -3751,7 +3794,7 @@ local function RemoveWaypoint(all)
         QueueRefresh()
         return
     end
-    ExecuteInGameThread(function()
+    GameThread(function()
         local pawn = GetPawn()
         if not pawn then return end
         local u, v = ViewCentre(pawn)
@@ -3793,7 +3836,7 @@ local function Pan(du, dv)
 end
 
 local function DumpDiagnostics()
-    ExecuteInGameThread(function()
+    GameThread(function()
         Log("---- diagnostics ----")
         local pc = GetLocalPC()
         Log("PlayerController: %s", pc and pc:GetFullName() or "none")

@@ -338,11 +338,15 @@ print = function(s) printed[#printed + 1] = s; if os.getenv("VERBOSE") then real
 ------------------------------------------------------------------------------
 -- Drive it
 ------------------------------------------------------------------------------
+-- The mod's game-thread work runs from the player controller's tick hook;
+-- ExecuteInGameThread only registers that hook.
+local TICK = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:ReceiveTick"
 local function flush()
     local guard = 0
-    while #gameQueue > 0 do
+    while #gameQueue > 0 or (hooks[TICK] and GameThreadPending() > 0) do
         local q = gameQueue; gameQueue = {}
         for _, fn in ipairs(q) do fn() end
+        if hooks[TICK] then hooks[TICK]({ get = function() return currentPC end }) end
         guard = guard + 1
         assert(guard < 100, "game thread queue does not settle")
     end
@@ -1645,6 +1649,17 @@ do
     for _, l in ipairs(printed) do if l:find("active: q_main,q_sub", 1, true) then logged = true end end
     assert(logged, "active quests logged")
     press("KEY_M"); frame()
+end
+
+-- Game-thread work runs from the player controller tick, not ExecuteInGameThread
+do
+    assert(hooks[TICK], "player controller tick hooked")
+    local logged
+    for _, l in ipairs(printed) do if l:find("game thread: running on the player controller tick", 1, true) then logged = true end end
+    assert(logged, "game thread hook logged")
+    local src = io.open("mod/AbioticMap/Scripts/main.lua"):read("a")
+    local _, n = src:gsub("ExecuteInGameThread%(", "")
+    assert(n == 1, "ExecuteInGameThread only registers the tick hook, used " .. n .. " times")
 end
 
 -- Sky light watch: logs the game's environment FX updates
