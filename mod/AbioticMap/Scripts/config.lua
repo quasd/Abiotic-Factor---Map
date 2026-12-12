@@ -150,6 +150,11 @@ Config.HitchLogMs = 50
 -- Diagnostic: log the game's sky light changes on area switches (UE4SS.log, "sky ...").
 Config.LogSkyLight = false
 
+-- Keep a second copy of the facility's sky light, so crossing some areas
+-- (Pens, Cascade) does not make the renderer rebuild everything (a 100-250 ms
+-- stall). Set false to turn it off.
+Config.SkyLightFix = true
+
 -- UMG host: UE4SS Lua cannot create a native UUserWidget (the class is
 -- abstract), so we instantiate this tiny game widget blueprint (an empty
 -- AbioticWidget containing one Spacer) and swap its root for our own canvas.
