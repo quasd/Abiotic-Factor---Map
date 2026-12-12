@@ -3538,133 +3538,13 @@ function State.Sky.AfterHitch(gap)
         State.Sky.Str(State.Sky.State(pc)), since, State.Sky.calls, #parts > 0 and table.concat(parts, ", ") or "none")
 end
 
--- Sky light stand-in (Config.SkyLightFix). At some area crossings (Pens, Cascade)
--- the engine recreates the facility's only sky light: removed and added back in
--- one frame. While a scene has no sky light its base-pass shaders change, so the
--- renderer rebuilds every mesh draw command, twice ("Forcing update for all mesh
--- draw commands: Disable SkyLight / Enable SkyLight"): 100-250 ms. The scene
--- keeps a stack of sky lights and draws only the most recently added one; with a
--- second, identical sky light on the same actor the scene always has one, so the
--- swap rebuilds nothing. The copy follows the main light's visibility, cubemap,
--- intensity and colour (the game changes those in UpdateToNewEnvironmentFX).
-State.SkyFix = { copy = {
-    "Mobility", "SourceType", "Cubemap", "SourceCubemapAngle", "CubemapResolution", "SkyDistanceThreshold",
-    "bCaptureEmissiveOnly", "bLowerHemisphereIsBlack", "LowerHemisphereColor", "OcclusionMaxDistance", "Contrast",
-    "OcclusionExponent", "MinOcclusion", "OcclusionTint", "OcclusionCombineMode", "Intensity", "LightColor",
-    "IndirectLightingIntensity", "VolumetricScatteringIntensity", "bAffectsWorld", "CastShadows",
-    "CastStaticShadows", "CastDynamicShadows", "bAffectTranslucentLighting", "bTransmission",
-    "bCastVolumetricShadow", "bCastRaytracedShadow", "bAffectGlobalIllumination", "bRealTimeCapture",
-    "SamplesPerPixel", "bVisible", "bHiddenInGame",
-} }
-
-function State.SkyFix.Lin(c)
-    c = c / 255
-    if c <= 0.04045 then return c / 12.92 end
-    return ((c + 0.055) / 1.055) ^ 2.4
-end
-
-function State.SkyFix.Main(pc)
-    local c
-    pcall(function() c = pc.Global_SkyLight.LightComponent end)
-    if Valid(c) then return c end
-    return nil
-end
-
--- Makes the copy match the main light. Cheap: four reads, setters only on change.
-function State.SkyFix.Mirror()
-    local f = State.SkyFix
-    if not (Valid(f.main) and Valid(f.comp)) then return end
-    local main, comp = f.main, f.comp
-    local vis, cube, int, col
-    pcall(function() vis = main:IsVisible() end)
-    pcall(function() cube = main.Cubemap end)
-    pcall(function() int = main.Intensity end)
-    pcall(function() local c = main.LightColor; col = { c.R, c.G, c.B } end)
-    local cubeKey = cube and Valid(cube) and cube:GetAddress() or 0
-    if cubeKey ~= f.cube then
-        if pcall(function() comp:SetCubemap(cube) end) then f.cube = cubeKey end
-    end
-    if type(int) == "number" and int ~= f.int then
-        if pcall(function() comp:SetIntensity(int) end) then f.int = int end
-    end
-    local colKey = col and table.concat(col, ",")
-    if colKey and colKey ~= f.col then
-        local ok = pcall(function()
-            comp:SetLightColor({ R = State.SkyFix.Lin(col[1]), G = State.SkyFix.Lin(col[2]), B = State.SkyFix.Lin(col[3]), A = 1 })
-        end)
-        if ok then f.col = colKey end
-    end
-    if vis ~= nil and vis ~= f.vis then
-        if pcall(function() comp:SetVisibility(vis, false) end) then f.vis = vis end
-    end
-end
-
--- Every 2 s: adds the copy to the current world's sky light actor (once per world).
-function State.SkyFix.Ensure()
-    local f = State.SkyFix
-    if Config.SkyLightFix == false or f.failed then return end
-    local pc = GetLocalPC()
-    local main = pc and State.SkyFix.Main(pc)
-    if not main then return end
-    if Valid(f.comp) and f.main and Valid(f.main) and f.main:GetAddress() == main:GetAddress() then
-        State.SkyFix.Mirror()
-        return
-    end
-    f.main, f.comp, f.cube, f.int, f.col, f.vis = main, nil, nil, nil, nil, nil
-    local ok, err = pcall(function()
-        local owner = main:GetOwner()
-        local cls = Find("/Script/Engine.SkyLightComponent")
-        if not (Valid(owner) and cls) then error("no sky light actor or class") end
-        local xf = { Translation = { X = 0, Y = 0, Z = 0 }, Rotation = { X = 0, Y = 0, Z = 0, W = 1 },
-            Scale3D = { X = 1, Y = 1, Z = 1 } }
-        -- deferred: the properties are set before it registers (else it would
-        -- start as the default captured-scene light and capture the level)
-        local comp = owner:AddComponentByClass(cls, false, xf, true)
-        if not Valid(comp) then error("AddComponentByClass returned no component") end
-        local missed = {}
-        for _, name in ipairs(f.copy) do
-            local ok = pcall(function() comp[name] = main[name] end)
-            if not ok then   -- colour structs: copy as a plain table
-                ok = pcall(function()
-                    local v = main[name]
-                    comp[name] = { R = v.R, G = v.G, B = v.B, A = v.A }
-                end)
-            end
-            if not ok then missed[#missed + 1] = name end
-        end
-        owner:FinishAddComponent(comp, false, xf)
-        f.comp = comp
-        -- A sky light only enters the scene once its cubemap is processed (captured);
-        -- a component added at run time is not captured by itself. One capture of
-        -- the cubemap; the main light is not touched.
-        local cap = pcall(function() comp:RecaptureSky() end)
-        if not cap then missed[#missed + 1] = "RecaptureSky" end
-        State.SkyFix.Mirror()
-        -- The copy is now the newest sky light, so it is the one drawn; it matches
-        -- the main one. (Hiding and showing the main one to put it back on top
-        -- rebuilt all draw commands once: a 380 ms hitch.)
-        Log("sky light: stand-in added%s", #missed > 0 and (" (not copied: " .. table.concat(missed, ", ") .. ")") or "")
-    end)
-    if not ok then
-        f.failed = true
-        Log("sky light: stand-in not added: %s", tostring(err))
-    end
-end
-
 function State.Sky.Hook()
-    local want = Config.LogSkyLight == true or Config.SkyLightFix ~= false
-    if State.Sky.hooked or State.Sky.tries >= 5 or not want or not GetLocalPC() then return end
+    if State.Sky.hooked or State.Sky.tries >= 5 or Config.LogSkyLight ~= true or not GetLocalPC() then return end
     State.Sky.tries = State.Sky.tries + 1
     -- pre-hook only (like the mod's other hooks): each call logs the state the last one left
     -- Logs a call only when the light's visibility, cubemap or skybox flag differs from
     -- the last call, or after 2 s without calls (fades call it every frame).
-    -- With the stand-in, the copy is matched to the main light on the next tick.
     local ok, err = pcall(RegisterHook, State.Sky.pc, function(ctx)
-        if State.SkyFix.comp and not State.SkyFix.queued then
-            State.SkyFix.queued = true
-            GameThread(function() State.SkyFix.queued = false; State.SkyFix.Mirror() end, "skymirror")
-        end
-        if Config.LogSkyLight ~= true then return end
         local now = os.clock()
         State.Sky.calls = State.Sky.calls + 1
         State.Sky.at = now
@@ -3676,7 +3556,7 @@ function State.Sky.Hook()
         State.Sky.key, State.Sky.prev = key, now
     end)
     State.Sky.hooked = ok
-    Log("sky: %s", ok and "hooked UpdateToNewEnvironmentFX" or ("cannot hook: " .. tostring(err)))
+    Log("sky watch: %s", ok and "hooked UpdateToNewEnvironmentFX" or ("cannot hook: " .. tostring(err)))
 end
 
 local function StartLoop()
@@ -3703,11 +3583,8 @@ local function StartLoop()
         if not State.engineSet and (n - 1) % every == 0 then
             GameThread(function() State.Timed("engine settings", State.ApplyEngineSettings) end, "engine")
         end
-        if (n - 1) % every == 0 then
-            if not State.Sky.hooked and State.Sky.tries < 5 and (Config.LogSkyLight == true or Config.SkyLightFix ~= false) then
-                GameThread(State.Sky.Hook, "sky")
-            end
-            if Config.SkyLightFix ~= false and not State.SkyFix.failed then GameThread(State.SkyFix.Ensure, "skyfix") end
+        if not State.Sky.hooked and State.Sky.tries < 5 and Config.LogSkyLight == true and (n - 1) % every == 0 then
+            GameThread(State.Sky.Hook, "sky")
         end
         if State.visible then QueueRefresh()
         else
