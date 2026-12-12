@@ -161,45 +161,75 @@ def near_levels(layers, masks, uu):
     return res
 
 
+SUPERSAMPLE = 4      # draw each layer this many times finer, then average down (anti-aliasing)
+
+
+def _grow(m, r):
+    """Disc-shaped dilation by r pixels (round corners, unlike repeated 3x3 steps)."""
+    return ndimage.distance_transform_edt(~m) <= r
+
+
+def _shrink(m, r):
+    return ndimage.distance_transform_edt(m) > r
+
+
 def render_layer(geo, uu, hue):
     q = np.concatenate([f[0] for f in geo['floor']])
     lo = np.percentile(q, 0.5, axis=0) - 400
     hi = np.percentile(q, 99.5, axis=0) + 400
     W, H = np.ceil((hi - lo) / uu).astype(int)
+    S = SUPERSAMPLE
+    fu = uu / S                      # world units per fine pixel
 
     def P(quad):
-        return [tuple(p) for p in (quad - lo) / uu]
+        return [tuple(p) for p in (quad - lo) / fu]
 
-    m = Image.new('L', (W, H), 0)
+    m = Image.new('L', (W * S, H * S), 0)
     d = ImageDraw.Draw(m)
     for quad, _ in geo['floor']:
         d.polygon(P(quad), fill=255)
     floor = np.asarray(m) > 0
-    floor = ndimage.binary_fill_holes(ndimage.binary_closing(floor, iterations=2))
-    floor = ndimage.binary_opening(floor, iterations=1)
-    wm = Image.new('L', (W, H), 0)
+    floor = ndimage.binary_fill_holes(_shrink(_grow(floor, 2 * S), 2 * S))
+    floor = _grow(_shrink(floor, S), S)
+    wm = Image.new('L', (W * S, H * S), 0)
     d = ImageDraw.Draw(wm)
     for quad, _, _ in geo['wall']:
         d.polygon(P(quad), fill=255, outline=255)
-    walls = (np.asarray(wm) > 0) & ndimage.binary_dilation(floor, iterations=1)
-    rim = floor & ~ndimage.binary_erosion(floor, iterations=2)
+    # Thicken by half a map pixel so thin walls do not fade out when averaged down.
+    walls = _grow(np.asarray(wm) > 0, S // 2) & _grow(floor, S)
+    rim = floor & ~_shrink(floor, 2 * S)
 
-    rgba = np.zeros((H, W, 4))
-    halo = ndimage.gaussian_filter((ndimage.binary_dilation(floor, iterations=3)).astype(float), 2.0)
-    rgba[..., 3] = np.clip(halo * 0.75, 0, 1) * 255          # dark halo (rgb 0)
     if hue is None:
         fc = np.array([62, 70, 74])
         rc = np.array([150, 160, 165])
     else:
         fc = np.array(colorsys.hsv_to_rgb(hue, 0.32, 0.36)) * 255
         rc = np.array(colorsys.hsv_to_rgb(hue, 0.30, 0.72)) * 255
-    rgba[floor, :3] = fc
-    rgba[floor, 3] = 255
-    rgba[walls, :3] = (214, 224, 228)
-    rgba[walls, 3] = 255
-    rgba[rim, :3] = rc
-    rgba[rim, 3] = 255
-    return Image.fromarray(rgba.astype(np.uint8), 'RGBA'), lo, (W, H), floor
+    # Premultiplied colour at the fine scale; the dark halo has rgb 0.
+    rgba = np.zeros((H * S, W * S, 4), np.float32)
+    halo = ndimage.gaussian_filter(_grow(floor, 3 * S).astype(np.float32), 2.0 * S)
+    rgba[..., 3] = np.clip(halo * 0.75, 0, 1)
+    for mask, col in ((floor, fc), (walls, (214, 224, 228)), (rim, rc)):
+        rgba[mask, :3] = np.asarray(col, np.float32) / 255
+        rgba[mask, 3] = 1
+    del halo, walls, rim
+    small = rgba.reshape(H, S, W, S, 4).mean(axis=(1, 3))
+    alpha = small[..., 3:4]
+    rgb = np.where(alpha > 0, small[..., :3] / np.maximum(alpha, 1e-6), 0)
+    out = np.concatenate([rgb, alpha], axis=2)
+    return Image.fromarray(np.round(out * 255).astype(np.uint8), 'RGBA'), lo, (W, H), coarse_floor(geo, lo, uu, W, H)
+
+
+def coarse_floor(geo, lo, uu, W, H):
+    """Floor mask at the layer's own resolution. Label centres and part
+    neighbours (worldmap.lua) come from this, so they stay put whatever the
+    drawing looks like."""
+    m = Image.new('L', (W, H), 0)
+    d = ImageDraw.Draw(m)
+    for quad, _ in geo['floor']:
+        d.polygon([tuple(p) for p in (quad - lo) / uu], fill=255)
+    floor = ndimage.binary_fill_holes(ndimage.binary_closing(np.asarray(m) > 0, iterations=2))
+    return ndimage.binary_opening(floor, iterations=1)
 
 
 def main():
