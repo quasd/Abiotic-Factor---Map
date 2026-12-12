@@ -1555,6 +1555,20 @@ do
     World.loc = { X = 0, Y = 0, Z = 100 }
 end
 
+-- A still, open map makes no repeat widget calls (visibility, position, size)
+do
+    press("KEY_M"); frames(3)
+    local n0 = #calls
+    frames(5)
+    local widgetCalls = 0
+    for i = n0 + 1, #calls do
+        local m = calls[i].m
+        if m == "SetVisibility" or m == "SetPosition" or m == "SetSize" then widgetCalls = widgetCalls + 1 end
+    end
+    assert(widgetCalls == 0, "still map repeats widget calls: " .. widgetCalls)
+    press("KEY_M"); frame()
+end
+
 -- No refresh errors were logged
 for _, s in ipairs(printed) do
     assert(not s:find("error"), "logged error: " .. s)
