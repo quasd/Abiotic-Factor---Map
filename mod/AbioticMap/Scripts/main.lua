@@ -268,21 +268,44 @@ local function Valid(o)
     return ok and v
 end
 
--- Found objects are kept per world (cleared on a world change): a
--- lookup by path can take milliseconds, a validity check is one call.
-FindCache = {}   -- global: main.lua is at Lua's limit of 200 locals
+-- UE4SS's StaticFindObject walks every object: milliseconds, and it crashed the
+-- game while a new world was loading (an object half torn down). So a path is
+-- looked up as rarely as possible:
+-- FindKeep: native /Script/ objects (classes, CDOs) are never freed: kept for good.
+-- FindCache: other found objects, per world (cleared on a world change).
+-- FindMiss: a path not found is not looked up again for 10 s.
+FindCache, FindKeep, FindMiss = {}, {}, {}   -- globals: main.lua is at Lua's limit of 200 locals
 local function Find(path)
-    local o = FindCache[path]
+    local o = FindKeep[path]
+    if o then return o end
+    o = FindCache[path]
     if o and Valid(o) then return o end
-    o = StaticFindObject(path)
-    if Valid(o) then FindCache[path] = o return o end
     FindCache[path] = nil
+    local miss = FindMiss[path]
+    if miss and os.clock() - miss < 10 then return nil end
+    o = StaticFindObject(path)
+    if Valid(o) then
+        FindMiss[path] = nil
+        if path:sub(1, 8) == "/Script/" then FindKeep[path] = o else FindCache[path] = o end
+        return o
+    end
+    FindMiss[path] = os.clock()
     return nil
 end
 
 -- Find an asset, loading it if necessary. Must run on the game thread.
+-- An asset (not a class) comes from the asset registry: found or loaded, no walk.
 local function FindOrLoad(objectPath)
-    local o = Find(objectPath)
+    local o = FindCache[objectPath]
+    if o and Valid(o) then return o end
+    if not objectPath:find("_C$") then
+        local ok, res = pcall(LoadAsset, objectPath)
+        if ok and Valid(res) and res:GetFullName():find(objectPath, 1, true) then
+            FindCache[objectPath] = res
+            return res
+        end
+    end
+    o = Find(objectPath)
     if o then return o end
     local pkg = objectPath:match("^([^%.]+)")
     for _, p in ipairs({ objectPath, pkg }) do
@@ -525,20 +548,7 @@ local function GetLocalPC()
         State.pc = TickContext
         return TickContext
     end
-    if State.pc ~= nil then return State.pc end   -- outside the queue: the last tick's
-    local pcs = FindAllOf("PlayerController")
-    if pcs then
-        for _, pc in ipairs(pcs) do
-            if Valid(pc) then
-                local ok, isLocal = pcall(function() return pc:IsLocalController() end)
-                if ok and isLocal then
-                    State.pc = pc
-                    return pc
-                end
-            end
-        end
-    end
-    return nil
+    return State.pc   -- outside the queue: the last tick's (nil before; no object walk)
 end
 
 -- Config.EngineSettings, once per session. Must run on the game thread.
@@ -642,16 +652,13 @@ local function GetProgressionComponent(pawn)
         local ok, c = pcall(function() return pawn:GetComponentByClass(cls) end)
         if ok and Valid(c) then return c end
     end
-    -- Fallback: any progression component owned by our pawn / controller / player state.
+    -- Or on our controller / player state (no FindAllOf: it walks every object).
     local pc = GetLocalPC()
     local ps = pc and pc.PlayerState or nil
-    local all = FindAllOf("Abiotic_CharacterProgressionComponent_C")
-    if all then
-        for _, c in ipairs(all) do
-            if Valid(c) then
-                local owner = c:GetOwner()
-                if SameObject(owner, pawn) or SameObject(owner, pc) or SameObject(owner, ps) then return c end
-            end
+    for _, owner in ipairs({ pc or false, ps or false }) do
+        if cls and owner then
+            local ok, c = pcall(function() return owner:GetComponentByClass(cls) end)
+            if ok and Valid(c) then return c end
         end
     end
     return nil
@@ -1942,7 +1949,7 @@ local function KeyLabel(k) return KEY_LABELS[k] or k end
 local function ResetWorldState()
     State.widget, State.ui = nil, nil
     State.pc = nil
-    IconCache = {}
+    IconCache, NPC.tex, FindMiss = {}, {}, {}
     State.detectedRow, State.level = nil, nil
     Quests.count, State.anchor = nil, nil   -- flags and map widgets are per world
     State.lastFix, State.located, State.viewU, State.viewV = nil, nil, nil, nil   -- a fix is per world
@@ -3894,7 +3901,7 @@ end
 function State.LevelFix.Run()
     local F = State.LevelFix
     if F.off or os.clock() < F.nextTry then return end
-    local pc = GetLocalPC()   -- none: FindAllOf next time, so wait a second
+    local pc = GetLocalPC()   -- none yet: wait a second
     if not pc then F.nextTry = os.clock() + 1 return end
     local world = pc:GetWorld()
     if not Valid(world) then return end
@@ -4159,14 +4166,15 @@ local function FindLookEvents(pawn)
     return found
 end
 
--- Give look input back (map closed, mouse panning off, or a new world).
 -- A new world (our controller changed; see GameThread).
 OnNewWorld = function(name)
     Mouse.pc = nil
     ResetWorldState()
+    State.hitchAt = os.clock()   -- the map is built ahead once loading has settled (5 s)
     Log("new world (%s): dropped the old world's objects", name)
 end
 
+-- Give look input back (map closed, mouse panning off, or a new world).
 MouseRelease = function()
     if Mouse.pc and Valid(Mouse.pc) then
         pcall(function() Mouse.pc:SetIgnoreLookInput(false) end)

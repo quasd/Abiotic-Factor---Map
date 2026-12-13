@@ -295,7 +295,9 @@ local loadable = {}   -- assets that only exist after LoadAsset
 ------------------------------------------------------------------------------
 -- UE4SS globals
 ------------------------------------------------------------------------------
+local findCalls = {}   -- path -> StaticFindObject calls (each walks every object in UE4SS)
 StaticFindObject = function(path)
+    findCalls[path] = (findCalls[path] or 0) + 1
     if known[path] then return known[path] end
     if loadable[path] then return loadable[path] end
     return Invalid
@@ -1795,7 +1797,8 @@ do
         Pawn = pawn,
     })
     local realClock = os.clock
-    os.clock = function() return realClock() + 10 end   -- 10 s without a stall
+    frames(2)                                           -- the new world is noticed
+    os.clock = function() return realClock() + 10 end   -- 10 s later, without a stall
     frames(60)
     os.clock = realClock
     assert(hostWidget ~= old, "overlay made ahead while closed")
@@ -1812,6 +1815,15 @@ do
     assert(visible(hostWidget) and lastText(R.title) == "Facility map" and visible(R.clip), "opens drawn at once")
     assert(lastText(R.unknown) ~= "Drawing the map...", "no drawing message")
     assert(#created - before < 20, "no rebuild on open: " .. (#created - before))
+end
+
+-- Objects are looked up rarely: StaticFindObject walks every object in UE4SS
+do
+    local worst, wp = 0, nil
+    for p, c in pairs(findCalls) do if c > worst then worst, wp = c, p end end
+    local total = 0
+    for _, c in pairs(findCalls) do total = total + c end
+    assert(worst <= 4 and total <= 40, string.format("StaticFindObject: %d calls, %d of %s", total, worst, tostring(wp)))
 end
 
 -- No refresh errors were logged

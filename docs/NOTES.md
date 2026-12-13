@@ -196,6 +196,18 @@ UE4SS registers its Lua LoadMap pre/post callbacks in `LuaMod::on_program_start`
 
 Rejoining the server from the main menu crashed ~3 s after loading: `EXCEPTION_ACCESS_VIOLATION reading 0x683fe98c` in `UE4SS.dll+8a672f` `UObjectBase::GetInternalIndex`, called from Lua `UObject:IsValid` (lambda_17 of `setup_member_functions`), called by the mod. The old code found a new world by `IsValid` on the cached menu controller. That stayed "valid" until the GC that runs as the loading screen drops; after it, `IsValid` read the freed object and crashed (`pcall` does not catch it). UE4SS `IsValid` dereferences the object, so it is not safe on a pointer that may be freed. The mod now never checks objects of an old world (see above). Symbols: the zDEV UE4SS zip of the same build has `UE4SS.pdb`; its `UE4SS.dll` is byte-identical to the release one.
 
+## Crash on loading into a world: StaticFindObject walks every object (fixed 2026-12-13)
+
+~1 s after the loading screen: `EXCEPTION_ACCESS_VIOLATION reading 0xffffffffffffffff` in `UE4SS.dll` `UObject::GetOutermost`, under `UObjectGlobals::FindObject` → `ObjectSearcherSlowInternal` → `ForEachUObject`, called from the Lua global `StaticFindObject`. In this UE4SS build `StaticFindObject(path)` walks every object (milliseconds), and while a world loads, one object had a broken outer. The mod had just cleared its lookup cache for the new world and looked up a burst of paths. Now:
+
+- native `/Script/` objects are kept for good (never freed);
+- assets come from `LoadAsset` (asset registry: no walk);
+- a path not found is not looked up again for 10 s;
+- the map is built ahead only once loading has settled (5 s without a stall);
+- no `FindAllOf` fallbacks for the controller or the progression component.
+
+The mock test counts `StaticFindObject` calls (78 before, 26 after).
+
 ## Crash right after joining a server: the game's own (not the mod)
 
 "Fatal error!" about a second after the loading screen hides when joining a dedicated server (seen 2026-12-11 and twice on 2026-12-12, about 1 in 4 joins). All three dumps: `EXCEPTION_ACCESS_VIOLATION writing 0x18` at the same place, `AbioticFactor-Win64-Shipping.exe+442d40c`, with `EOSSDK-Win64-Shipping.dll` frames on the stack and no UE4SS or Lua frames. The log line before it is always `FOnlineSessionEOS::StartLobbySearch ... LobbySearch_Find not successful ... EOS_NotFound`. The 2026-12-11 dump has no UE4SS.dll loaded at all, so the game crashes this way without UE4SS. Rejoining works.
