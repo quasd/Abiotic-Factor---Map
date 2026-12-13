@@ -33,6 +33,7 @@ from scipy import ndimage
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fit_map_transform import load_bounds, load_level_transforms  # noqa: E402
+from palette_png import save_layer_png  # noqa: E402
 
 # Level -> map row, in the same order as Config.LevelToMap (first prefix wins).
 LEVEL_TO_ROW = [
@@ -258,7 +259,7 @@ def main():
     for lv, fname, g in items:
         row = row_for(lv)
         img, lo, (W, H), floor = render_layer(g, args.uu, ROW_HUE.get(row))
-        img.save(os.path.join(args.out, fname + '.png'), optimize=True)
+        save_layer_png(img, os.path.join(args.out, fname + '.png'))   # palette PNG: decodes ~5x faster in game
         z = np.array([f[1] for f in g['floor']])
         zlo, zhi = np.percentile(z, 5), np.percentile(z, 95)
         jj, ii = np.nonzero(floor.T)
