@@ -55,10 +55,11 @@ find_game_dir() {
     for root in "$HOME/.local/share/Steam" "$HOME/.steam/steam" \
                 "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"; do
         [[ -d "$root" ]] || continue
-        for lib in "$root" $(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"/\1/p' \
-                             "$root/steamapps/libraryfolders.vdf" 2>/dev/null); do
+        # one library per line, so paths with spaces (e.g. /run/media/you/Games Drive) work
+        while IFS= read -r lib; do
             [[ -f "$lib/$GAME_SUBDIR/AbioticFactor-Win64-Shipping.exe" ]] && { printf '%s' "$lib/$GAME_SUBDIR"; return 0; }
-        done
+        done < <(printf '%s\n' "$root"
+                 sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"/\1/p' "$root/steamapps/libraryfolders.vdf" 2>/dev/null)
     done
     printf '%s' "$HOME/.local/share/Steam/$GAME_SUBDIR"
 }
