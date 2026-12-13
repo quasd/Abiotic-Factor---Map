@@ -52,6 +52,11 @@ ROW_HUE = {
 }
 MAX_MESH = 4000.0      # boxes wider than this (terrain, sky, cliffs) are dropped
 WALL_MIN_H = 200.0     # walls: upright, thin, at least this tall
+# The game's hallway floor tiles are 3.4 m wide and 0.9 m thick (too thick for
+# the slab test) and are often stretched far past MAX_MESH; they are floors
+# of the area levels.
+FLOOR_MESH = 'HallwayFloor'
+FLOOR_MESH_MAX_THICK = 120.0
 
 
 def row_for(level):
@@ -79,7 +84,9 @@ def classify(meshdir, bounds, level_tf):
             ax = np.array(r[4:13], float).reshape(3, 3)
             o, e = b
             ext = [np.linalg.norm(ax[i]) * e[i] for i in range(3)]
-            if max(ext) * 2 > MAX_MESH:
+            # (not in the persistent level: its hallways would join its parts into one)
+            named = FLOOR_MESH in r[0] and lv != 'Facility'
+            if max(ext) * 2 > MAX_MESH and not named:
                 continue
             c = np.array([t + (o + e * (sx, sy, sz)) @ ax
                           for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) @ lrot + lt
@@ -88,7 +95,7 @@ def classify(meshdir, bounds, level_tf):
             up = abs((ax[thin] @ lrot)[2]) / max(np.linalg.norm(ax[thin]), 1e-9)
             quad = c[[0, 2, 6, 4]][:, :2]
             quad = np.stack([-quad[:, 1], quad[:, 0]], 1)
-            if s[0] < 0.25 * s[1] and s[1] >= 50 and up > 0.9:
+            if up > 0.9 and s[1] >= 50 and (s[0] < 0.25 * s[1] or (named and 2 * s[0] <= FLOOR_MESH_MAX_THICK)):
                 floors.append((quad, c[:, 2].max()))
             elif up < 0.2 and s[0] < 60 and np.ptp(c[:, 2]) >= WALL_MIN_H and s[2] >= 100:
                 walls.append((quad, c[:, 2].min(), c[:, 2].max()))
@@ -242,7 +249,7 @@ def main():
     ap.add_argument('--levels', required=True)
     ap.add_argument('--out', required=True, help='folder for the layer PNGs')
     ap.add_argument('--lua', help='worldmap.lua path (default <out>/../Scripts/worldmap.lua)')
-    ap.add_argument('--uu', type=float, default=16.0, help='world units per pixel')
+    ap.add_argument('--uu', type=float, default=20.0, help='world units per pixel')
     ap.add_argument('--preview', help='also write all layers composited into one PNG')
     args = ap.parse_args()
     geo = classify(args.meshes, load_bounds(args.bounds), load_level_transforms(args.levels))
@@ -299,7 +306,7 @@ def main():
         PH = int(max(l[2][1] + l[4] * args.uu for l in layers) - pv) // int(args.uu) + 1
         canvas = Image.new('RGBA', (PW, PH), (16, 19, 22, 255))
         for lv, row, lo, W, H, zlo, zhi, fname in sorted(layers, key=lambda l: l[5]):
-            im = Image.open(os.path.join(args.out, fname + '.png'))
+            im = Image.open(os.path.join(args.out, fname + '.png')).convert('RGBA')   # palette PNG
             canvas.alpha_composite(im, (int((lo[0] - pu) / args.uu), int((lo[1] - pv) / args.uu)))
         canvas.save(args.preview)
 

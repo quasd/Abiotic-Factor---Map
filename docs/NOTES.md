@@ -85,6 +85,7 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
 
 - **Source:** each `Facility_*` streaming level's static mesh placements (mesh path, location, 3×3 axes) and mesh bounds, with level transforms applied.
   - Floors are flat slabs: thinnest axis < 0.25 × the middle axis, middle axis ≥ 50 cm, thin axis pointing up (> 0.9).
+  - The game's hallway floor tiles (`SM_HallwayFloor_*`, 3.4 m wide, 0.9 m thick, often stretched past 40 m) fail that test and the size limit; in the area levels they count as floors when at most 1.2 m thick (2026-12-13: ~22,000 tiles were missing, e.g. Pens hallways showed empty). Not in the persistent level: its hallways would join its parts into one.
   - Walls are upright and thin: up component < 0.2, thickness < 60 cm, height ≥ 200 cm, longest side ≥ 100 cm.
   - `tools/render_world_map.py` rasterises them per level: floor fill tinted per sector, a rim, light walls, and a dark soft halo for contrast. It then closes gaps, fills holes and opens again to remove specks. Each layer's image covers the level's whole floor plus 4 m. Until 2026-12-13 it covered only the 0.5–99.5 percentile of floor points, which cut the outer rooms of 32 layers off along straight lines.
 - **Frame:** u = −Y, v = X (world cm). This is a pure rotation, so the map's up is world −X, as on the paper maps. Screen heading = yaw + 90. Layer i covers u0 … u0 + w·uu, v0 … v0 + h·uu.
