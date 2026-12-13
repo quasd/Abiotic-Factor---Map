@@ -4446,6 +4446,15 @@ function State.Census()
             local mt = getmetatable(v)
             local nm = type(mt) == "table" and rawget(mt, "__name")
             if nm then k = k .. ":" .. tostring(nm) end
+            if k == "table" then   -- its keys (up to 6) and size tell which call made it
+                local ks, n = {}, 0
+                for kk in next, v do
+                    n = n + 1
+                    if n <= 6 then ks[#ks + 1] = tostring(kk) end
+                end
+                table.sort(ks)
+                k = string.format("table{%s%s}", table.concat(ks, ","), n > 6 and (",.. " .. n) or "")
+            end
         elseif k == "function" then
             local info = debug.getinfo(v, "S")
             k = "function:" .. tostring(info and info.short_src):match("[^/\\]*$") .. ":" .. tostring(info and info.linedefined)
