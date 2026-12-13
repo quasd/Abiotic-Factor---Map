@@ -8,7 +8,8 @@ assert(os.execute(string.format("mkdir -p %q && cp -r mod/AbioticMap %q/", tmp, 
 local scripts = tmp .. "/AbioticMap/Scripts"
 -- A small facility map: Office 1 and 2 stacked (found / not found), the Lab
 -- elsewhere and far below (no paper map), and two parts of the persistent
--- level: one touching Office 1, one on its own.
+-- level: one touching Office 1, one on its own (it took over an old part
+-- named after the Lab: "was", so a visit to the Lab reveals it too).
 do
     local f = assert(io.open(scripts .. "/worldmap.lua", "w"))
     f:write([[return {
@@ -18,7 +19,7 @@ do
     { level = "Facility_Office2", row = "Map_Office2", file = "Facility_Office2.png", u0 = -1000, v0 = -1000, w = 200, h = 200, zmin = 600, zmax = 1000 },
     { level = "Facility_Lab", row = nil, file = "Facility_Lab.png", u0 = 3000, v0 = -1000, w = 200, h = 200, zmin = -2000, zmax = -1500 },
     { level = "Facility#1", row = nil, file = "Facility_part01.png", u0 = -1000, v0 = 1000, w = 200, h = 100, zmin = 0, zmax = 400, part = true, near = { "Facility_Office1" } },
-    { level = "Facility#2", row = nil, file = "Facility_part02.png", u0 = 3000, v0 = 1000, w = 200, h = 100, zmin = 0, zmax = 400, part = true, near = {  } },
+    { level = "Facility#2", row = nil, file = "Facility_part02.png", u0 = 3000, v0 = 1000, w = 200, h = 100, zmin = 0, zmax = 400, part = true, near = {  }, was = { "Facility_Lab" } },
   },
   labels = { { row = "Map_Office1", u = 0, v = 0 }, { row = "Map_Office2", u = 0, v = 0 } },
 }]])
@@ -1458,6 +1459,10 @@ do
     local f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
     local txt = f:read("a"); f:close()
     assert(txt:find("Facility_Lab", 1, true), "visit saved")
+    for _ = 1, 3 do press("KEY_DOWN_ARROW"); frame() end   -- pan to it (it is below the view)
+    frames(15)   -- one layer texture loads per update
+    assert(visible(imgs[5]), "part shown: a visit to a name it took over (was) counts")
+    press("KEY_HOME"); frames(2)
     assert(visible(seg2), "lab track shown after the visit")
     assert(visible(station), "lab station shown after the visit: mapH " .. slotCall(clip, "SetSize").Y)
     do   -- a plate behind the station icon keeps the track from showing through it
@@ -1507,7 +1512,7 @@ do
     -- Standing in the persistent level reveals the part you are in
     World.level, World.loc = "Facility", { X = 1500, Y = -4000, Z = 100 }
     frames(15)
-    assert(visible(imgs[5]), "persistent part revealed after standing in it")
+    assert(visible(imgs[5]), "persistent part shown while standing in it")
     assert(visible(cartBtn) and lastText(cartTxt) == "Cart recall", "cart recall shown with its part")
     f = assert(io.open(tmp .. "/AbioticMap/visited.lua"))
     txt = f:read("a"); f:close()

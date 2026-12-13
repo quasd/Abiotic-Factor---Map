@@ -1958,6 +1958,12 @@ local function LayerRevealed(l)
     if mode == "all" then return true end
     if l.row and IsRevealed(l.row) then return true end
     if mode == "visited" and Visited[l.level] == true then return true end
+    -- a part that took over a part of an older map (visited.lua keeps old names)
+    if mode == "visited" and l.was then
+        for _, name in ipairs(l.was) do
+            if Visited[name] == true then return true end
+        end
+    end
     -- a part of the persistent level (tunnel, hall) shows with an area it touches
     for _, name in ipairs(l.near or {}) do
         local n = LayerByLevel[name]

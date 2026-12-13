@@ -95,6 +95,8 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
   - Opacity and order come from `worldview.lua` (`Arrange`). Floors stacked over or under the current level are dim (0.25) and drawn below it, so they show only where it has no floor. Until 2026-12-13 they were hidden, which left blank areas, e.g. the parts of Office 2 beside Office 1.
 - **Persistent level:** `Facility.umap` itself holds the connecting geometry (tunnels, tram stations, halls). Standing there, the floor's level is `Facility`. Before this change it had no layer, so the pin sat in empty space.
   - The renderer splits its floors into connected parts: a 2 m gap, at least 20 m² of floor. The result is 45 layers `Facility#n` (`Facility_partNN.png`, `part = true`).
+  - Rocks (`*Rock*` meshes) are not floor in the persistent level: there they are the cliffs and arches over the tram tunnels, up to 90 m high. Drawn, they made stray slabs and joined unrelated parts (2026-12-13). In the cave levels they stay: they are most of the floor there (76% in MF Maggot).
+  - Part numbers are stable: a re-render reads the existing `worldmap.lua`, and each part keeps the number of the old part whose box it overlaps most (IoU ≥ 0.5), because `visited.lua` stores part names. A new part that covers a part that is gone lists it in `was`; a visit to that old name still reveals it.
   - Each part lists `near`: the streamed levels whose floor it touches, within 3 m and with overlapping heights.
   - In game, `WV.PartAt` picks the smallest part box holding the player (with its height range ±4 m). That key is used for visits and for `Arrange`.
   - A part is revealed when visited or when a `near` level is revealed. Parts are not counted in "areas mapped".

@@ -25,6 +25,7 @@ import argparse
 import colorsys
 import glob
 import os
+import re
 import sys
 
 import numpy as np
@@ -57,6 +58,9 @@ WALL_MIN_H = 200.0     # walls: upright, thin, at least this tall
 # of the area levels.
 FLOOR_MESH = 'HallwayFloor'
 FLOOR_MESH_MAX_THICK = 120.0
+# Rocks are cave floor in the cave levels, but in the persistent level they are
+# the cliffs and arches above the tram tunnels: drawn there they make stray slabs.
+ROCK_MESH = 'Rock'
 
 
 def row_for(level):
@@ -87,6 +91,8 @@ def classify(meshdir, bounds, level_tf):
             # (not in the persistent level: its hallways would join its parts into one)
             named = FLOOR_MESH in r[0] and lv != 'Facility'
             if max(ext) * 2 > MAX_MESH and not named:
+                continue
+            if lv == 'Facility' and ROCK_MESH in r[0].rsplit('/', 1)[-1]:
                 continue
             c = np.array([t + (o + e * (sx, sy, sz)) @ ax
                           for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) @ lrot + lt
@@ -242,6 +248,63 @@ def coarse_floor(geo, lo, uu, W, H):
     return ndimage.binary_opening(floor, iterations=1)
 
 
+PART_MATCH = 0.5   # box overlap (intersection over union) to keep an old part's name
+PART_WAS = 0.5     # a new part inherits a gone part's name: boxes overlap this much of the smaller one
+
+
+def stable_part_names(parts, lua_path):
+    """Numbers for the parts (Facility#n) and the old part names each replaces.
+    Players' visited.lua stores part names, so a part keeps the number of the
+    old part (in the existing worldmap.lua) whose box it overlaps most; other
+    parts get unused numbers. A part that took over (some of) an old part with
+    another name lists that name in 'was', so a visit there still reveals it."""
+    old, uu = {}, 20.0
+    if os.path.exists(lua_path):
+        text = open(lua_path).read()
+        m = re.search(r'uu = ([\d.]+)', text)
+        uu = float(m[1]) if m else uu
+        pat = r'level = "Facility#(\d+)".*?u0 = ([-\d.]+), v0 = ([-\d.]+), w = (\d+), h = (\d+)([^\n]*)'
+        for m in re.finditer(pat, text):
+            u0, v0 = float(m[2]), float(m[3])
+            was = re.search(r'was = \{([^}]*)\}', m[6])
+            old[int(m[1])] = ((u0, v0, u0 + int(m[4]) * uu, v0 + int(m[5]) * uu),
+                              re.findall(r'"([^"]+)"', was[1]) if was else [])
+    boxes = []
+    for p in parts:
+        q = np.concatenate([f[0] for f in p['floor']])
+        boxes.append((*(q.min(0) - 400), *(q.max(0) + 400)))   # as render_layer
+
+    def area(a):
+        return (a[2] - a[0]) * (a[3] - a[1])
+
+    def inter(a, b):
+        iw = min(a[2], b[2]) - max(a[0], b[0])
+        ih = min(a[3], b[3]) - max(a[1], b[1])
+        return iw * ih if iw > 0 and ih > 0 else 0.0
+    pairs = sorted(((inter(b, ob) / (area(b) + area(ob) - inter(b, ob)), i, k)
+                    for i, b in enumerate(boxes) for k, (ob, _) in old.items()), reverse=True)
+    num, used = [None] * len(parts), set()
+    for o, i, k in pairs:
+        if o >= PART_MATCH and num[i] is None and k not in used:
+            num[i] = k
+            used.add(k)
+    nxt = max(old, default=0) + 1
+    for i in range(len(parts)):
+        if num[i] is None:
+            num[i], nxt = nxt, nxt + 1
+    was = []
+    for i, b in enumerate(boxes):
+        names = set(old[num[i]][1]) if num[i] in old else set()
+        for k, (ob, kwas) in old.items():
+            # only a new part takes over, and only names that are gone
+            if num[i] not in old and k not in used and inter(b, ob) >= PART_WAS * min(area(b), area(ob)):
+                names.add('Facility#%d' % k)
+                names.update(kwas)
+        names.discard('Facility#%d' % num[i])
+        was.append(sorted(names, key=lambda n: int(n.split('#')[1])))
+    return num, was
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--meshes', required=True)
@@ -256,11 +319,14 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     lua_path = args.lua or os.path.join(args.out, '..', 'Scripts', 'worldmap.lua')
     layers, centroids, masks = [], {}, {}
-    items = []
+    items, part_was = [], {}
     for lv, g in sorted(geo.items()):
         if lv == 'Facility':
-            for k, part in enumerate(split_parts(g, args.uu), 1):
+            parts = split_parts(g, args.uu)
+            num, was = stable_part_names(parts, lua_path)
+            for k, w, part in sorted(zip(num, was, parts), key=lambda kp: kp[0]):
                 items.append(('Facility#%d' % k, 'Facility_part%02d' % k, part))
+                part_was['Facility#%d' % k] = w
         else:
             items.append((lv, lv, g))
     for lv, fname, g in items:
@@ -278,6 +344,10 @@ def main():
         layers.append((lv, row, lo, W, H, zlo, zhi, fname))
         masks[lv] = (floor, lo)
         print('%-26s %-14s %5d x %-5d z %6.0f..%6.0f' % (lv, row or '-', W, H, zlo, zhi), file=sys.stderr)
+    keep = {fname + '.png' for _, fname, _ in items}
+    for f in glob.glob(os.path.join(args.out, 'Facility_part*.png')):
+        if os.path.basename(f) not in keep:
+            os.remove(f)   # a part that is gone (its number is not reused)
     near = near_levels(layers, masks, args.uu)
     out = ['-- Generated by tools/render_world_map.py from level geometry. Do not edit.',
            '-- Map frame: u = -Y, v = X (world units); a layer covers',
@@ -289,6 +359,8 @@ def main():
         extra = ''
         if lv in near:
             extra = ', part = true, near = { %s }' % ', '.join('"%s"' % n for n in near[lv])
+        if part_was.get(lv):
+            extra += ', was = { %s }' % ', '.join('"%s"' % n for n in part_was[lv])
         out.append('        { level = "%s", row = %s, file = "%s.png", u0 = %.1f, v0 = %.1f, w = %d, h = %d, zmin = %.0f, zmax = %.0f%s },'
                    % (lv, ('"%s"' % row) if row else 'nil', fname, lo[0], lo[1], W, H, zlo, zhi, extra))
     out.append('    },')
