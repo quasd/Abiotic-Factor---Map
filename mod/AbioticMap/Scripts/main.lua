@@ -1214,7 +1214,11 @@ function NPC.Note(wt, key, loaded, p, scan, keep)
             if i > 12 then parts[#parts + 1] = "..." break end
             parts[#parts + 1] = string.format("%s [%s] state=%s", n.name, n.row or n.cls, tostring(n.state))
         end
-        Log("npcs: %d loaded (%s): %s", #loaded, key, table.concat(parts, ", "))
+        local line = string.format("npcs: %d loaded (%s): %s", #loaded, key, table.concat(parts, ", "))
+        if line ~= NPC.lastLine then   -- each map open scans: log only a change
+            NPC.lastLine = line
+            Log("%s", line)
+        end
     end
     local here = {}
     for _, n in ipairs(loaded) do

@@ -70,6 +70,18 @@ def row_for(level):
     return None
 
 
+def face(axis):
+    """Corner indexes (of the 8, sx * 4 + sy * 2 + sz) of the box face across
+    local axis 'axis', in order around it."""
+    a, b = [i for i in range(3) if i != axis]
+    idx = []
+    for sa, sb in ((0, 0), (0, 1), (1, 1), (1, 0)):
+        bits = [0, 0, 0]
+        bits[a], bits[b] = sa, sb
+        idx.append(bits[0] * 4 + bits[1] * 2 + bits[2])
+    return idx
+
+
 def classify(meshdir, bounds, level_tf):
     """level -> {'floor': [(quad, ztop)], 'wall': [quad]} in map coordinates
     (u = -Y, v = X); quads are 4x2 arrays (bottom face of the box)."""
@@ -98,13 +110,19 @@ def classify(meshdir, bounds, level_tf):
                           for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) @ lrot + lt
             s = sorted(ext)
             thin = int(np.argmin(ext))
-            up = abs((ax[thin] @ lrot)[2]) / max(np.linalg.norm(ax[thin]), 1e-9)
-            quad = c[[0, 2, 6, 4]][:, :2]
-            quad = np.stack([-quad[:, 1], quad[:, 0]], 1)
+            ups = [abs((ax[i] @ lrot)[2]) / max(np.linalg.norm(ax[i]), 1e-9) for i in range(3)]
+            up = ups[thin]
+
+            def outline(axis):   # the box face across a local axis, in map coordinates
+                q = c[face(axis)][:, :2]
+                return np.stack([-q[:, 1], q[:, 0]], 1)
+            # (meshes are often placed on their side: a wall panel laid flat as a
+            # floor, a rock; the outline is the face across the thin or the upright
+            # axis, not always local Z)
             if up > 0.9 and s[1] >= 50 and (s[0] < 0.25 * s[1] or (named and 2 * s[0] <= FLOOR_MESH_MAX_THICK)):
-                floors.append((quad, c[:, 2].max()))
+                floors.append((outline(thin), c[:, 2].max()))
             elif up < 0.2 and s[0] < 60 and np.ptp(c[:, 2]) >= WALL_MIN_H and s[2] >= 100:
-                walls.append((quad, c[:, 2].min(), c[:, 2].max()))
+                walls.append((outline(int(np.argmax(ups))), c[:, 2].min(), c[:, 2].max()))
         if floors:
             out[lv] = {'floor': floors, 'wall': walls}
     return out
@@ -249,7 +267,7 @@ def coarse_floor(geo, lo, uu, W, H):
 
 
 PART_MATCH = 0.5   # box overlap (intersection over union) to keep an old part's name
-PART_WAS = 0.5     # a new part inherits a gone part's name: boxes overlap this much of the smaller one
+PART_WAS = 0.5     # a part inherits a gone part's name: box overlap, as a share of the box taken in / split off
 
 
 def stable_part_names(parts, lua_path):
@@ -296,8 +314,12 @@ def stable_part_names(parts, lua_path):
     for i, b in enumerate(boxes):
         names = set(old[num[i]][1]) if num[i] in old else set()
         for k, (ob, kwas) in old.items():
-            # only a new part takes over, and only names that are gone
-            if num[i] not in old and k not in used and inter(b, ob) >= PART_WAS * min(area(b), area(ob)):
+            # only names that are gone: a part took in the old one, or a new
+            # part split off from it
+            if k in used:
+                continue
+            o = inter(b, ob)
+            if o >= PART_WAS * area(ob) or (num[i] not in old and o >= PART_WAS * area(b)):
                 names.add('Facility#%d' % k)
                 names.update(kwas)
         names.discard('Facility#%d' % num[i])
