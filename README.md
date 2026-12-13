@@ -54,6 +54,7 @@ Played on Linux. Windows install not yet confirmed; please report issues with `U
 - `tests/run.sh`: tests (needs lua5.4).
 - `tools/render_world_map.py` (`--uu 20`), `tools/tram_lines.py`, `tools/map_buttons.py` (then `tools/marker_layers.py`), `tools/map_quests.py`, `tools/npc_names.py`: regenerate map data; see `--help`.
 - Design and research notes: [docs/NOTES.md](docs/NOTES.md).
+- The area change freeze near the Pens, its cause and how to fix it in the game or another mod: [docs/lighting-scenario-hitch.md](docs/lighting-scenario-hitch.md).
 
 ## Licence
 
