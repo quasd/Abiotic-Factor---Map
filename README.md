@@ -47,7 +47,7 @@ Played on Linux. Windows install not yet confirmed; please report issues with `U
 `tools/make_release.sh` (Linux only; needs `git`, `curl`, `unzip`, `sha256sum`, `zip`) writes to `dist/`:
 
 - `AbioticMap-<date>-<commit>.zip`: mod, `install.sh`, `INSTALL.md`.
-- `AbioticMap-<date>-<commit>-full.zip`: adds `Win64/` with UE4SS v3.0.1-553-gc68f4f7 and the mod.
+- `AbioticMap-<date>-<commit>-full.zip`: adds `Win64/` with UE4SS v4.0.0 and the mod.
 
 ## Development
 
