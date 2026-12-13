@@ -358,6 +358,7 @@ function State.Mark(name)
     if p then p[#p + 1] = name; p[#p + 1] = os.clock() end
 end
 function State.Timed(name, fn, ...)
+    local kb0 = collectgarbage("count")   -- a drop means Lua's GC ran inside (slow log)
     local t0 = os.clock()
     State.depth = State.depth + 1
     local top = State.depth == 1
@@ -386,6 +387,8 @@ function State.Timed(name, fn, ...)
             end
             detail = " (" .. table.concat(parts, ", ") .. ")"
         end
+        local kb1 = collectgarbage("count")
+        if kb1 < kb0 - 64 then detail = detail .. string.format(" [lua gc: %.0f -> %.0f KB]", kb0, kb1) end
         Log("slow: %s took %.0f ms%s", name, ms, detail)
     end
     if top then State.prof = nil end
@@ -412,7 +415,8 @@ function State.Stat(name, ms)
         parts[#parts + 1] = string.format("%s %d x %.1f max %.0f%s", k, t.n, t.sum / t.n, t.max,
             t.over > 0 and string.format(" (%d >= 8)", t.over) or "")
     end
-    Log("timing %.0f s: %s", now - State.statsAt, table.concat(parts, "; "))
+    -- Lua heap: if it keeps growing, so do the GC pauses (a cache that never shrinks)
+    Log("timing %.0f s: %s; lua heap %.0f KB", now - State.statsAt, table.concat(parts, "; "), collectgarbage("count"))
     State.stats, State.statsAt = {}, now
 end
 
