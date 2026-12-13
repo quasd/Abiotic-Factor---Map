@@ -1809,12 +1809,12 @@ do
     frames(2)                                           -- the new world is noticed
     os.clock = function() return realClock() + 10 end   -- 10 s later, without a stall
     frames(60)
-    os.clock = function() return realClock() + 80 end   -- a minute on: the timing line with the census
+    os.clock = function() return realClock() + 80 end   -- a minute on: the timing line
     frames(2)
     os.clock = realClock
-    local census
-    for _, l in ipairs(printed) do if l:find("tables (", 1, true) and l:find("registry %d+ %(newest: ") then census = l end end
-    assert(census, "timing line carries the table census and registry sample")
+    local timing
+    for _, l in ipairs(printed) do if l:find("lua heap %d+ KB %(low %d+ KB%)") then timing = l end end
+    assert(timing, "timing line carries the Lua heap")
     assert(hostWidget ~= old, "overlay made ahead while closed")
     assert(not freedTouch, "touched an object of the old world: " .. tostring(freedTouch))
     rawset(oldPC, "__freed", nil); rawset(old, "__freed", nil)
@@ -1845,8 +1845,7 @@ assert(#debug.getregistry() < 10, "registry grew: " .. #debug.getregistry() .. "
 
 -- No refresh errors were logged
 for _, s in ipairs(printed) do
-    -- (the timing line's registry sample lists table keys, _G's "error" among them here)
-    assert(not s:find("error") or s:find("] timing ", 1, true), "logged error: " .. s)
+    assert(not s:find("error"), "logged error: " .. s)
 end
 
 os.execute(string.format("rm -rf %q", tmp))

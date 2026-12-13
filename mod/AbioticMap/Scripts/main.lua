@@ -452,8 +452,8 @@ function State.Stat(name, ms)
             t.over > 0 and string.format(" (%d >= 8)", t.over) or "")
     end
     -- Lua heap: if it keeps growing, so do the GC pauses (a cache that never shrinks)
-    Log("timing %.0f s: %s; lua heap %.0f KB (low %.0f KB)%s", now - State.statsAt, table.concat(parts, "; "),
-        collectgarbage("count") or 0, State.heapLow or 0, State.Census and State.Census() or "")
+    Log("timing %.0f s: %s; lua heap %.0f KB (low %.0f KB)", now - State.statsAt, table.concat(parts, "; "),
+        collectgarbage("count") or 0, State.heapLow or 0)
     State.heapLow = nil
     State.stats, State.statsAt = {}, now
 end
@@ -4442,66 +4442,6 @@ for _, st in ipairs({ { nil, 8 }, { { ModifierKey.SHIFT }, 1 }, { { ModifierKey.
     Bind("RIGHT_ARROW", mods, function() Pan(step, 0) end)
     Bind("UP_ARROW", mods, function() Pan(0, -step) end)
     Bind("DOWN_ARROW", mods, function() Pan(0, step) end)
-end
-
--- Heap census for the timing line: entries reachable from each of the mod's tables
--- (and UE4SS's registry), to find one that keeps growing. A visit budget keeps it
--- cheap; "+" marks a count cut short by the budget.
-function State.Census()
-    local roots = {
-        { "State", State }, { "Plates", Plates }, { "NPC", NPC },
-        { "Roster", Roster }, { "Track", Track }, { "Beacons", Beacons }, { "Jobs", Jobs },
-        { "Bed", Bed }, { "Bag", Bag }, { "Keypads", Keypads }, { "Quests", Quests },
-        { "TextScale", TextScale }, { "IconCache", IconCache }, { "Find", { FindCache, FindKeep, FindMiss } },
-        { "Legend", Legend }, { "KeyHelp", KeyHelp }, { "Mouse", Mouse }, { "Wheel", Wheel },
-    }
-    local t0 = os.clock()
-    local seen, parts, budget = {}, {}, 30000   -- ~3 ms
-    for _, r in ipairs(roots) do
-        local n, stack = 0, { r[2] }
-        seen[r[2]] = true
-        while #stack > 0 and budget > 0 do
-            local t = table.remove(stack)
-            for k, v in next, t do
-                n, budget = n + 1, budget - 1
-                if type(v) == "table" and not seen[v] then seen[v] = true; stack[#stack + 1] = v end
-                if type(k) == "table" and not seen[k] then seen[k] = true; stack[#stack + 1] = k end
-                if budget <= 0 then break end
-            end
-        end
-        parts[#parts + 1] = string.format("%s %d%s", r[1], n, budget <= 0 and "+" or "")
-    end
-    -- registry: its length, and what its newest 200 entries are (type, metatable
-    -- name or function source); a count that only grows is a leak in UE4SS's refs
-    local reg = debug.getregistry()
-    local len, kinds, order = #reg, {}, {}
-    for i = math.max(1, len - 199), len do
-        local v = reg[i]
-        local k = type(v)
-        if k == "userdata" or k == "table" then
-            local mt = getmetatable(v)
-            local nm = type(mt) == "table" and rawget(mt, "__name")
-            if nm then k = k .. ":" .. tostring(nm) end
-            if k == "table" then   -- its keys (up to 6) and size tell which call made it
-                local ks, n = {}, 0
-                for kk in next, v do
-                    n = n + 1
-                    if n <= 6 then ks[#ks + 1] = tostring(kk) end
-                end
-                table.sort(ks)
-                k = string.format("table{%s%s}", table.concat(ks, ","), n > 6 and (",.. " .. n) or "")
-            end
-        elseif k == "function" then
-            local info = debug.getinfo(v, "S")
-            k = "function:" .. tostring(info and info.short_src):match("[^/\\]*$") .. ":" .. tostring(info and info.linedefined)
-        end
-        if not kinds[k] then kinds[k] = 0; order[#order + 1] = k end
-        kinds[k] = kinds[k] + 1
-    end
-    local rk = {}
-    for _, k in ipairs(order) do rk[#rk + 1] = k .. " " .. kinds[k] end
-    return string.format("; tables (%.1f ms): %s; registry %d (newest: %s)", (os.clock() - t0) * 1000,
-        table.concat(parts, ", "), len, table.concat(rk, ", "))
 end
 
 if Plates.on or Beacons.On() or (WorldOn() and (Config.WorldMapReveal or "visited") == "visited")

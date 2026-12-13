@@ -249,6 +249,6 @@ Each UE4SS call costs ~30 µs, so the mod's cost is the number of calls. Measure
 
 - Symptom: Lua heap low point rose ~10 MB a minute; GC pauses grew (level fix, nameplates slow lines).
 - Cause: UE4SS 3.0.1 takes a registry ref (`luaL_ref`) to every 'Out' table passed to a UFunction and never releases it (fixed upstream in RE-UE4SS #1452). Mostly `LineTraceSingle` hit results (nameplate occlusion, floor trace) and `GetAllActorsOfClass` lists.
-- Found with the minute timing line: `lua heap N KB (low M KB)`, table census, `registry N (newest: ...)`.
+- Found with the minute timing line's `lua heap N KB (low M KB)` plus a temporary census of the mod's tables and the registry (removed; see git history, commit e50f31a). After the fix: registry flat at 39, heap low point levels off at ~13.5 MB after 15 min.
 - Fix: `State.FreeOut(out)` right after each such call drops the registry's last entry if it is that table. On a fixed UE4SS nothing matches, so it does nothing.
 - New calls with an 'Out' table must call `State.FreeOut`.
