@@ -819,16 +819,15 @@ local function PlayerName(pawn)
     return name
 end
 
--- Player characters, from the game state's PlayerArray (cheap). FindAllOf
--- walks every object in the engine and stalls a frame for tens of ms, so it
--- is only a fallback, and then only every 20th update.
+-- Player characters, from the game state's PlayerArray (cheap). An empty array
+-- (right after joining, before it replicates) is a valid answer. No FindAllOf
+-- fallback: it walks every object, stalls tens of ms and can crash while a world loads.
 local Roster = { updates = 0, pager = {}, turn = 0 }
 function Roster.Pawns(localPawn)
-    local pawns, ok = {}, false
-    pcall(function()
+    local pawns = {}
+    local ok, err = pcall(function()
         local GS = Find("/Script/Engine.Default__GameplayStatics")
         GS:GetGameState(localPawn).PlayerArray:ForEach(function(_, elem)
-            ok = true
             local p = elem:get().PawnPrivate
             if Valid(p) then pawns[#pawns + 1] = p end
         end)
@@ -836,14 +835,9 @@ function Roster.Pawns(localPawn)
     if ok then return pawns end
     if not Roster.fallbackLogged then
         Roster.fallbackLogged = true
-        Log("players: GameState.PlayerArray unreadable, scanning with FindAllOf now and then")
+        Log("players: GameState.PlayerArray unreadable (%s); other players not shown", tostring(err))
     end
-    if Roster.updates % 20 ~= 1 then return nil end
-    pawns = {}
-    for _, p in ipairs(FindAllOf("Abiotic_PlayerCharacter_C") or {}) do
-        if Valid(p) and not p:GetFullName():find("Default__", 1, true) then pawns[#pawns + 1] = p end
-    end
-    return pawns
+    return nil
 end
 
 -- Does this character carry a pager locator? Other players' inventories are

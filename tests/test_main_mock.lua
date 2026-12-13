@@ -534,12 +534,10 @@ do
     local before = scans["Abiotic_PlayerCharacter_C"] or 0
     frames(90)
     assert((scans["Abiotic_PlayerCharacter_C"] or 0) == before, "player list scanned with FindAllOf")
-    -- without a readable PlayerArray, FindAllOf is used, but only every 20th update
+    -- without a readable PlayerArray: still no scan (it can crash while a world loads)
     World.noPlayerArray = true
     frames(15 * 40)
-    local n = (scans["Abiotic_PlayerCharacter_C"] or 0) - before
-    assert(n >= 1 and n <= 3, "fallback scans: " .. n)
-    assert(shownNames() == "Alice", "fallback still finds the players, got " .. shownNames())
+    assert((scans["Abiotic_PlayerCharacter_C"] or 0) == before, "fallback scan with FindAllOf")
     World.noPlayerArray = nil
     frames(15)
 end
