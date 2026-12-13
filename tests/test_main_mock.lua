@@ -1751,7 +1751,10 @@ do
         GetControlRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
         Pawn = pawn,
     })
+    local realClock = os.clock
+    os.clock = function() return realClock() + 10 end   -- 10 s without a stall
     frames(60)
+    os.clock = realClock
     assert(hostWidget ~= old, "overlay made ahead while closed")
     local ahead = false
     for _, l in ipairs(printed) do if l:find("overlay created (ahead, hidden)", 1, true) then ahead = true end end

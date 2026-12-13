@@ -2377,7 +2377,7 @@ local function BuildWorld(ui)
             Config.DeathBagIcon or "/Game/Textures/GUI/icon_sadskull.icon_sadskull",
             Config.QuestIcon or "/Game/Textures/GUI/icon_star.icon_star",
             Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed" }) do
-        add(function() FindOrLoad(path) end)
+        add(function() State.Mark("icon " .. path:match("[^%.]+$")); FindOrLoad(path) end)
     end
     for i in ipairs(WorldLayers) do
         add(function()
@@ -3871,6 +3871,8 @@ function State.Prebuild()
     Jobs.Launch("build", BuildWorld, State.ui)
     if Quests.count == nil then Jobs.Launch("quests", Jobs.Once, Quests.Update, pawn) end
     if Config.WorldMapKeypads ~= false and not Keypads.set then Jobs.Launch("keypads", Keypads.Scan, State.pc) end
+    -- the map's input hooks (once a game session), one per frame
+    Jobs.Start("hooks", Jobs.Each({ Wheel.Hook, Mouse.Hook }, function(f) f(pawn) end))
 end
 
 local function StartLoop()
@@ -3889,6 +3891,7 @@ local function StartLoop()
                 -- mod: time in the mod's own tasks since the last check (the rest is the game)
                 if gap and gap >= (Config.HitchLogMs or 50) and gap < 5000 then
                     Log("hitch: ~%.0f ms frame (mod %.0f ms; area %s)", gap, State.modMs, tostring(State.level))
+                    State.hitchAt = now
                     State.Sky.AfterHitch(gap)
                 end
                 State.modMs = 0
@@ -3921,7 +3924,9 @@ local function StartLoop()
                 elseif c == math.floor(every / 2) then QueueExplore("bag")
                 elseif c == math.floor(3 * every / 4) then QueueExplore("npcs") end
             end
-            if Config.WorldMapPrebuild ~= false and n % 15 == 7 and WorldOn() and not Jobs.Running("build")
+            -- (only once nothing has stalled for 5 s: a load while the game streams waits for it)
+    if Config.WorldMapPrebuild ~= false and n % 15 == 7 and WorldOn() and not Jobs.Running("build")
+            and os.clock() - (State.hitchAt or -1e9) > 5
                     and (State.worldChanged or not (State.ui and State.ui.world)) then
                 GameThread(State.Prebuild, "prebuild")
             end
@@ -4017,8 +4022,9 @@ local function OnWheel(step)
 end
 
 -- Called from Refresh (game thread) while the map is open.
-WheelTick = function(pawn)
+function Wheel.Hook()
     if Config.MouseWheelZoom == false then return end
+    State.Mark("hook wheel")
     local events = { { "InpActEvt_PreviousHotbarItem_K2Node_InputActionEvent_8", -1 },
                      { "InpActEvt_NextHotbarItem_K2Node_InputActionEvent_7", 1 } }
     if Wheel.tries < 3 and not (Wheel.hooked[1] and Wheel.hooked[2]) then
@@ -4032,6 +4038,10 @@ WheelTick = function(pawn)
         end
         if Wheel.hooked[1] and Wheel.hooked[2] then Log("mouse wheel: hooked hotbar scroll events") end
     end
+end
+WheelTick = function(pawn)
+    if Config.MouseWheelZoom == false then return end
+    Wheel.Hook()
     if Wheel.ticks > 0 then
         Wheel.ticks = Wheel.ticks - 1
         RestoreHotbar(pawn)
@@ -4106,9 +4116,10 @@ MouseRelease = function()
 end
 
 -- Called from Refresh (game thread) while the map is open.
-MouseTick = function(pawn)
-    if Config.MousePan == false then MouseRelease() return end
-    if not Mouse.hooked and Mouse.tries < 3 then
+function Mouse.Hook(pawn)
+    if Config.MousePan == false or Mouse.hooked or Mouse.tries >= 3 then return end
+    State.Mark("hook mouse")
+    do
         Mouse.tries = Mouse.tries + 1   -- the class is loaded once a player exists
         local ev = FindLookEvents(pawn)
         if ev.u and ev.v then
@@ -4121,6 +4132,10 @@ MouseTick = function(pawn)
             Log("mouse pan: look events not found on %s", pawn:GetFullName())
         end
     end
+end
+MouseTick = function(pawn)
+    if Config.MousePan == false then MouseRelease() return end
+    Mouse.Hook(pawn)
     if not Mouse.hooked then return end
     local pc = GetLocalPC()
     if pc and not (Mouse.pc and SameObject(Mouse.pc, pc)) then
