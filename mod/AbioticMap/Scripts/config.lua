@@ -147,6 +147,13 @@ Config.UpdateIntervalMs = 33
 -- the mod itself took in them ("hitch: ~80 ms frame (mod 2 ms; area ...)").
 Config.HitchLogMs = 50
 
+-- Log once a minute how long the mod's tasks took (runs, mean and max ms).
+Config.LogTimings = true
+
+-- Build the facility map's widgets ahead, a little each frame after a world
+-- loads, so the first opening does not stall. false = build on first open.
+Config.WorldMapPrebuild = true
+
 -- Fix the stall when walking into or out of some areas (Cascade Labs next to the Pens):
 -- those levels are flagged as lighting scenarios, so showing or hiding them rebuilds
 -- all rendering at once. The mod clears the flag (no visual change: the game has no

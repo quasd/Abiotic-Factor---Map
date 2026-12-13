@@ -201,3 +201,14 @@ The worst ones (100–210 ms) come with `LogRenderer: Forcing update for all mes
 Cause (2026-12-13, from the cooked maps and the game binary): `Facility_Labs.umap` (Cascade Labs, next to the Pens) is saved with `ULevel.bIsLightingScenario = 1`. Only it and the persistent `Facility.umap` have the flag; no map has built lighting (no MapBuildData), so the flag does nothing useful. When a streamed level finishes being shown or is hidden, `ULevelStreaming::UpdateStreamingState` passes `LoadedLevel->bIsLightingScenario` to `FScene::OnLevelAddedToWorld` / `OnLevelRemovedFromWorld`. If set, they call `UWorld::PropagateLightingScenarioChange` (its only callers), which recreates the render state of every component in the world. The Disable/Enable SkyLight lines are part of that.
 
 Fix: `State.LevelFix` (`Config.FixLightingScenarioLevels`, on by default) clears the flag on streamed levels, never the persistent one, before the engine reads it. On the game thread each loop run, it checks `World.CurrentLevelPendingVisibility` (one read; adding a level takes many frames) and the `LoadedLevel` of 8 `World.StreamingLevels` entries, round robin. It logs `level fix: cleared the lighting scenario flag of Facility_Labs` once per level. The loop now always starts, so the fix works with all map features off.
+
+## Map cost (2026-12-13)
+
+Each UE4SS call costs ~30 µs, so the mod's cost is the number of calls. Measured before this change: first map open 217 ms (building ~520 widgets), routine "map update" 8–10 ms (NPC and bag scans), layer PNG loads 31–35 ms each, `level fix` 18 ms at world load (FindAllOf for the PC).
+
+- Sliced jobs (`Jobs` in main.lua): building the facility map, the NPC, bed, bag and keypad scans run as steps within a per-frame budget (1.5–2 ms, `Config.WorldMapBuildMs` 4 for the build while the map is open). Steps are functions, not coroutines.
+- Prebuild (`Config.WorldMapPrebuild`): with the map closed, the overlay is made hidden and the facility map built in the background after a world change, so the first open is instant. Log: `overlay created (ahead, hidden)`.
+- `Find()` caches StaticFindObject/LoadAsset results per world; `Track.All` reuses a non-empty actor list for up to 20 s (`NPC.LIST_AGE`) in the same area; NPC names and rows are read once per actor.
+- `GetLocalPC` takes the controller from the tick hook's context instead of FindAllOf.
+- Layer PNGs are palette PNGs (`tools/palette_png.py`, libimagequant, no dither): ~5× faster to decode, 4.5 → 1.9 MB.
+- `Config.LogTimings`: one `timing 60 s: name n x avg max M (k >= 8)` line a minute. Slow lines (≥ 8 ms) list their sections.

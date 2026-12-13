@@ -23,17 +23,22 @@ end
 -- world alive on travel: "Fatal world leaks detected ... WidgetComponent ... (async)".
 -- So the mod's work runs from the player controller's ReceiveTick (game thread, every
 -- frame); ExecuteInGameThread only registers that hook. A key keeps one call queued.
+-- TickContext: the ticking player controller while the queue runs (GetLocalPC
+-- uses it after a world change instead of walking all objects).
+TickContext = nil
 do
     local TICK = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:ReceiveTick"
     local q, keys, hooked, pending, nextTry, failLogged = {}, {}, false, false, 0, false
-    local function Drain()
+    local function Drain(ctx)
         if #q == 0 then return end
         local run = q
         q, keys = {}, {}
+        TickContext = ctx
         for i = 1, #run do
             local ok, err = pcall(run[i])
             if not ok then Log("game thread task: %s", tostring(err)) end
         end
+        TickContext = nil
     end
     function GameThreadPending() return #q end
     function GameThread(fn, key)
@@ -236,9 +241,15 @@ local function Valid(o)
     return ok and v
 end
 
+-- Found objects are kept per world (cleared on a world change): a
+-- lookup by path can take milliseconds, a validity check is one call.
+FindCache = {}   -- global: main.lua is at Lua's limit of 200 locals
 local function Find(path)
-    local o = StaticFindObject(path)
-    if Valid(o) then return o end
+    local o = FindCache[path]
+    if o and Valid(o) then return o end
+    o = StaticFindObject(path)
+    if Valid(o) then FindCache[path] = o return o end
+    FindCache[path] = nil
     return nil
 end
 
@@ -249,7 +260,10 @@ local function FindOrLoad(objectPath)
     local pkg = objectPath:match("^([^%.]+)")
     for _, p in ipairs({ objectPath, pkg }) do
         local ok, res = pcall(LoadAsset, p)
-        if ok and Valid(res) and res:GetFullName():find(objectPath, 1, true) then return res end
+        if ok and Valid(res) and res:GetFullName():find(objectPath, 1, true) then
+            FindCache[objectPath] = res
+            return res
+        end
         o = Find(objectPath)
         if o then return o end
     end
@@ -326,12 +340,13 @@ function State.Timed(name, fn, ...)
     local t1 = os.clock()
     local ms = (t1 - t0) * 1000
     if top then State.modMs = State.modMs + ms end   -- for the hitch log
+    if top then State.Stat(name, ms) end
     local big = ms >= 30
     if (ms >= 8 and os.time() - (State.slowAt[name] or 0) >= 10) or big then
         State.slowAt[name] = os.time()
         local detail = ""
         local p = top and State.prof
-        if big and p and #p > 2 then
+        if p and #p > 2 then
             p[#p + 1] = "end"; p[#p + 1] = t1
             local parts, sum, order = {}, {}, {}
             for i = 1, #p - 2, 2 do   -- a section marked more than once is summed
@@ -348,6 +363,109 @@ function State.Timed(name, fn, ...)
     end
     if top then State.prof = nil end
     return ok, err
+end
+
+-- Timing summary (Config.LogTimings): per task, runs, mean and max ms, and how
+-- many took 8 ms or more (a frame at 120 fps), one line a minute.
+State.stats, State.statsAt = {}, os.clock()
+function State.Stat(name, ms)
+    if Config.LogTimings == false then return end
+    local s = State.stats[name]
+    if not s then s = { n = 0, sum = 0, max = 0, over = 0 }; State.stats[name] = s end
+    s.n, s.sum = s.n + 1, s.sum + ms
+    if ms > s.max then s.max = ms end
+    if ms >= 8 then s.over = s.over + 1 end
+    local now = os.clock()
+    if now - State.statsAt < 60 then return end
+    local names, parts = {}, {}
+    for k in pairs(State.stats) do names[#names + 1] = k end
+    table.sort(names)
+    for _, k in ipairs(names) do
+        local t = State.stats[k]
+        parts[#parts + 1] = string.format("%s %d x %.1f max %.0f%s", k, t.n, t.sum / t.n, t.max,
+            t.over > 0 and string.format(" (%d >= 8)", t.over) or "")
+    end
+    Log("timing %.0f s: %s", now - State.statsAt, table.concat(parts, "; "))
+    State.stats, State.statsAt = {}, now
+end
+
+-- Jobs: scans and the map build, cut into small steps and spread over frames.
+-- A job is a step function, called again and again until it returns true;
+-- Jobs.Step runs steps once per update tick until its time budget is used.
+-- (Step functions, not coroutines: no yield through UE4SS calls.)
+local Jobs = { list = {}, order = {}, errLogged = {} }
+function Jobs.Running(name) return Jobs.list[name] ~= nil end
+-- Start job `name` unless it is running; step may be nil (nothing to do).
+function Jobs.Start(name, step)
+    if Jobs.list[name] or not step then return false end
+    Jobs.list[name] = step
+    Jobs.order[#Jobs.order + 1] = name
+    return true
+end
+function Jobs.Done(name)
+    Jobs.list[name] = nil
+    for i, n in ipairs(Jobs.order) do
+        if n == name then table.remove(Jobs.order, i) break end
+    end
+end
+-- Steps of job `name` until it is done or budgetMs is used (at least one step);
+-- true when it is done (or not running).
+function Jobs.Run(name, budgetMs)
+    local step = Jobs.list[name]
+    if not step then return true end
+    State.Mark("job " .. name)
+    local stop = os.clock() + budgetMs / 1000
+    repeat
+        local ok, done = pcall(step)
+        if not ok and not Jobs.errLogged[name] then
+            Jobs.errLogged[name] = true
+            Log("job %s: %s", name, tostring(done))
+        end
+        if not ok or done then Jobs.Done(name) return true end
+    until os.clock() >= stop or Jobs.list[name] ~= step
+    return false
+end
+-- The jobs in start order, until budgetMs is used.
+function Jobs.Step(budgetMs)
+    local stop = os.clock() + budgetMs / 1000
+    local i = 1
+    while Jobs.order[i] and os.clock() < stop do
+        local name = Jobs.order[i]
+        if not Jobs.Run(name, (stop - os.clock()) * 1000) then i = i + 1 end
+    end
+end
+function Jobs.Reset() Jobs.list, Jobs.order = {}, {} end
+-- Start job `name` with the step make(...) returns, unless it is running.
+function Jobs.Launch(name, make, ...)
+    if Jobs.list[name] then return end
+    local ok, step = pcall(make, ...)
+    if not ok then
+        if not Jobs.errLogged[name] then
+            Jobs.errLogged[name] = true
+            Log("job %s: %s", name, tostring(step))
+        end
+        return
+    end
+    Jobs.Start(name, step)
+end
+-- A step that calls fn(...) once.
+function Jobs.Once(fn, ...)
+    local args = table.pack(...)
+    return function() fn(table.unpack(args, 1, args.n)) return true end
+end
+-- All steps at once (diagnostics, tests).
+function Jobs.Finish(step)
+    if step then repeat until step() end
+end
+-- A step function over a list: each(item) per step, then finish() once.
+function Jobs.Each(list, each, finish)
+    local i = 0
+    return function()
+        i = i + 1
+        if i <= #list then each(list[i], i) return false end
+        if finish then finish() end
+        return true
+    end
 end
 
 -- Nameplates over other players' heads (a second, separate overlay widget).
@@ -373,8 +491,19 @@ local function GetLocalPC()
     -- A cached controller that went invalid means a new world was loaded (main menu,
     -- save, server travel). Detected by polling: UE4SS's LoadMap hook crashes this game,
     -- so RegisterLoadMapPostHook is not used (see docs/NOTES.md).
-    if State.pc ~= nil then State.worldChanged = true end
+    if State.pc ~= nil then State.worldChanged = true; FindCache = {} end
     State.pc = nil
+    -- The controller whose tick runs the queue, if it is ours (cheap).
+    if TickContext then
+        local ok, pc = pcall(function()
+            local c = TickContext:get()
+            if c:IsValid() and c:IsLocalController() then return c end
+        end)
+        if ok and pc then
+            State.pc = pc
+            return pc
+        end
+    end
     local pcs = FindAllOf("PlayerController")
     if pcs then
         for _, pc in ipairs(pcs) do
@@ -422,13 +551,16 @@ local Track = {
     checked = {},           -- class -> count logged
 }
 function Track.Actors(cls)
+    State.Mark("track find")
     local c = Find(Track.paths[cls])
     if not c then return nil end   -- class not loaded: no instances
-    local out, list = {}, {}
+    local out, list = {}, { exact = true }   -- exact: no class default objects in it
+    State.Mark("track call")
     local ok, err = pcall(function()
         Find("/Script/Engine.Default__GameplayStatics"):GetAllActorsOfClass(GetLocalPC(), c, out)
     end)
     if not ok then return nil, err end
+    State.Mark("track list")
     for _, v in ipairs(out) do
         local okg, o = pcall(function() return v:get() end)
         if not (okg and Valid(o)) then o = v end
@@ -440,24 +572,36 @@ end
 -- FindAllOf also returns actors of unloaded areas not yet garbage collected,
 -- so it finds more; GetAllActorsOfClass is the right list when it works. If
 -- it fails, FindAllOf is used, at most every 10 s (the last list in between).
-function Track.All(cls)
+-- maxAge (s): the last list is reused while it is younger and the player is
+-- in the same area (actors come and go with areas); entries may be invalid.
+Track.lists = {}
+function Track.All(cls, maxAge)
+    local last = Track.lists[cls]
+    -- an empty list is fetched again: it is cheap, and actors may stream in
+    local age = last and os.time() - last.t
+    if last and maxAge and #last.list > 0 and age >= 0 and age < maxAge and last.level == State.worldLevel then
+        return last.list
+    end
     local list, err = Track.Actors(cls)
     if list then
         if not Track.checked[cls] then
             Track.checked[cls] = true
             Log("track %s: %d loaded", cls, #list)
         end
-        return list
+    elseif not err then
+        list = { exact = true }   -- class not loaded
+    else
+        Track.cache = Track.cache or {}
+        local c = Track.cache[cls]
+        if not c or os.time() - c.t >= 10 or os.time() < c.t then
+            if not c then Log("track %s: GetAllActorsOfClass failed, using FindAllOf every 10 s: %s", cls, tostring(err)) end
+            c = { t = os.time(), list = FindAllOf(cls) or {} }
+            Track.cache[cls] = c
+        end
+        list = c.list
     end
-    if not err then return {} end   -- class not loaded
-    Track.cache = Track.cache or {}
-    local c = Track.cache[cls]
-    if not c or os.time() - c.t >= 10 or os.time() < c.t then
-        if not c then Log("track %s: GetAllActorsOfClass failed, using FindAllOf every 10 s: %s", cls, tostring(err)) end
-        c = { t = os.time(), list = FindAllOf(cls) or {} }
-        Track.cache[cls] = c
-    end
-    return c.list
+    Track.lists[cls] = { t = os.time(), level = State.worldLevel, list = list }
+    return list
 end
 
 local function GetPawn()
@@ -743,16 +887,18 @@ end
 
 -- Which world we are in: the world save name when we host (or play alone);
 -- a client cannot see the host's save name, so all servers share "server".
+-- Kept per world (State.worldKey); "local" (no save name yet) is asked again.
 function Bed.WorldKey(pc)
+    if State.worldKey then return State.worldKey end
     local host = false
     pcall(function() host = pc:HasAuthority() == true end)
-    if not host then return "server" end
+    if not host then State.worldKey = "server" return "server" end
     local name
     pcall(function()
         local GS = Find("/Script/Engine.Default__GameplayStatics")
         name = ToStr(GS:GetGameInstance(pc).ActiveWorldSaveName)
     end)
-    if type(name) == "string" and name ~= "" then return "world:" .. name end
+    if type(name) == "string" and name ~= "" then State.worldKey = "world:" .. name return State.worldKey end
     return "local"
 end
 
@@ -990,41 +1136,49 @@ function NPC.NameOf(row, cls)
     return s
 end
 
--- Loaded NPCs: { id, name, x, y, z, vendor, state, dead }.
-function NPC.Loaded()
-    local out = {}
-    for _, a in ipairs(Track.All(NPC.class)) do
+-- One loaded NPC: { id, name, x, y, z, vendor, state, dead }, or nil. What
+-- does not change (class, conversation row, name) is read once per actor list
+-- (NPC.info by address; a new list may reuse an address for another actor).
+NPC.info = {}
+function NPC.Read(a, list)
+    if NPC.infoList ~= list then NPC.info, NPC.infoList = {}, list end
+    if not Valid(a) then return nil end
+    local okA, addr = pcall(function() return a:GetAddress() end)
+    local s = okA and NPC.info[addr]
+    if not s then
         local full
         pcall(function() full = a:GetFullName() end)
-        if Valid(a) and full and not full:find("Default__", 1, true) then
-            local cls = full:match("^(%S+)") or "?"
-            local l, row, state, dead
-            pcall(function() l = a:K2_GetActorLocation() end)
-            pcall(function()
-                local r = ToStr(a.NarrativeNPC_ConversationRow.RowName)
-                if type(r) == "string" and r ~= "" and r ~= "None" then row = r end
-            end)
-            pcall(function() state = tonumber(a.NarrativeState) end)
-            pcall(function() dead = a.IsDead == true end)
-            if l then
-                local vendor = cls:lower():find("trader", 1, true) ~= nil
-                -- Vendors can be spawned anew on each load: one entry per vendor class.
-                local id = vendor and cls or row or (full:match("^%S+%s+(.*)$") or full)
-                out[#out + 1] = { id = id, name = NPC.NameOf(row, cls), x = l.X, y = l.Y, z = l.Z,
-                    vendor = vendor, state = state, dead = dead, row = row, cls = cls }
-            end
-        end
+        if not full or (not list.exact and full:find("Default__", 1, true)) then return nil end
+        local cls = full:match("^(%S+)") or "?"
+        local row
+        pcall(function()
+            local r = ToStr(a.NarrativeNPC_ConversationRow.RowName)
+            if type(r) == "string" and r ~= "" and r ~= "None" then row = r end
+        end)
+        local vendor = cls:lower():find("trader", 1, true) ~= nil
+        -- Vendors can be spawned anew on each load: one entry per vendor class.
+        s = { id = vendor and cls or row or (full:match("^%S+%s+(.*)$") or full), name = NPC.NameOf(row, cls),
+            vendor = vendor, row = row, cls = cls }
+        if okA then NPC.info[addr] = s end
     end
-    return out
+    local l, state, dead
+    pcall(function() l = a:K2_GetActorLocation() end)
+    if not l then return nil end
+    pcall(function() state = tonumber(a.NarrativeState) end)
+    pcall(function() dead = a.IsDead == true end)
+    return { id = s.id, name = s.name, x = l.X, y = l.Y, z = l.Z, vendor = s.vendor, state = state, dead = dead,
+        row = s.row, cls = s.cls }
 end
 
 -- Note NPCs that are loaded. One counts as met when the game says contact was
 -- made (NarrativeState) or you stood next to it. A remembered NPC is
 -- forgotten when you are near its spot and it is not there (or it died).
+-- Returns a job step (one NPC per step), or nil when there is nothing to do.
+NPC.LIST_AGE = 20   -- s: the actor list is fetched again after this (or in another area)
 function NPC.Update(pawn, scan)
-    if not NPC.Mode() then return end
+    if not NPC.Mode() then return nil end
     local pc = GetLocalPC()
-    if not pc then return end
+    if not pc then return nil end
     local key = Bed.WorldKey(pc)
     NPC.key = key
     NPC.n = NPC.n + 1
@@ -1032,7 +1186,21 @@ function NPC.Update(pawn, scan)
     if not wt then wt = {}; NPC.worlds[key] = wt end
     local p
     pcall(function() local l = pawn:K2_GetActorLocation(); p = { x = l.X, y = l.Y, z = l.Z } end)
-    local loaded = NPC.Loaded()
+    local list = Track.All(NPC.class, not scan and NPC.LIST_AGE or nil)
+    local loaded, gone = {}, false
+    return Jobs.Each(list, function(a)
+        local n = NPC.Read(a, list)
+        if n then loaded[#loaded + 1] = n
+        elseif not Valid(a) then gone = true end
+    end, function()
+        -- an actor of the reused list is gone: fetch a new list next time, and
+        -- forget nobody now (one that was spawned again is not in this list)
+        if gone then Track.lists[NPC.class] = nil end
+        NPC.Note(wt, key, loaded, p, scan, gone)
+    end)
+end
+
+function NPC.Note(wt, key, loaded, p, scan, keep)
     if not NPC.logged or scan then
         NPC.logged = true
         local parts = {}
@@ -1072,7 +1240,7 @@ function NPC.Update(pawn, scan)
             end
         end
     end
-    if p then
+    if p and not keep then
         for id, e in pairs(wt) do
             if not here[id] and (e.x - p.x) ^ 2 + (e.y - p.y) ^ 2 < 2500 ^ 2 and math.abs(e.z - p.z) < 500 then
                 wt[id] = nil
@@ -1087,10 +1255,13 @@ end
 -- The NPCs to draw in the current world, sorted by id (stable widget use).
 -- Icon and colour of an NPC marker (vendor or not). Textures cached per world.
 NPC.tex = {}
+function NPC.IconPath(vendor)
+    return vendor and (Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase")
+        or (Config.NPCIcon or "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave")
+end
 function NPC.SetIcon(wg, vendor)
     State.Mark("npc icon find")
-    local path = vendor and (Config.VendorIcon or "/Game/Textures/GUI/icon_suitcase.icon_suitcase")
-        or (Config.NPCIcon or "/Game/Textures/GUI/icon_scientist_wave.icon_scientist_wave")
+    local path = NPC.IconPath(vendor)
     local tex = NPC.tex[path]
     if not Valid(tex) then
         tex = FindOrLoad(path)
@@ -1614,7 +1785,8 @@ local function UpdateLayout(force)
     if State.ui then ApplyLayout(State.ui, State.layout) end
 end
 
-local function EnsureOverlay()
+-- hidden: made while the map is closed (collapsed until it opens).
+local function EnsureOverlay(hidden)
     if Valid(State.widget) and State.ui and Valid(State.ui.root) then return true end
     State.widget, State.ui = nil, nil
     State.widgetHidden = false
@@ -1631,8 +1803,12 @@ local function EnsureOverlay()
     -- Styled and laid out before it goes on screen, so the Slate widgets are
     -- built with the final fonts even where a later SetFont would not apply.
     UpdateLayout(true)
+    if hidden then
+        pcall(function() w:SetVisibility(VIS_COLLAPSED) end)
+        State.widgetHidden = true
+    end
     w:AddToViewport(60)
-    Log("overlay created")
+    Log("overlay created%s", hidden and " (ahead, hidden)" or "")
     return true
 end
 
@@ -1730,6 +1906,11 @@ local function ResetWorldState()
     Beacons.widget, Beacons.ui, Beacons.hidden = nil, nil, false
     Beacons.tags, Beacons.pawnAddr = {}, nil
     Bag.key = nil
+    State.worldKey = nil
+    FindCache = {}
+    Track.lists = {}
+    Jobs.Reset()
+    NPC.info, NPC.infoList = {}, nil
 end
 
 
@@ -1821,13 +2002,15 @@ function Keypads.Marker(loc)
     return best
 end
 
+-- Returns a job step (one keypad per step).
 function Keypads.Scan(pc)
     local wk = Bed.WorldKey(pc)
     local set = Keypads.worlds[wk] or {}
     Keypads.worlds[wk], Keypads.set = set, set
     local doors, n = {}, 0   -- marker key -> any of its keypads opened
-    for _, a in ipairs(Track.All("Button_Keypad_C")) do
-        if Valid(a) and not a:GetFullName():find("Default__", 1, true) then
+    local list = Track.All("Button_Keypad_C")
+    return Jobs.Each(list, function(a)
+        if Valid(a) and (list.exact or not a:GetFullName():find("Default__", 1, true)) then
             local loc, act
             pcall(function() loc = a:K2_GetActorLocation() end)
             pcall(function() act = a.Activated end)
@@ -1838,22 +2021,20 @@ function Keypads.Scan(pc)
                 doors[key] = doors[key] or act
             end
         end
-    end
-    local changed, nOpen = false, 0
-    for key, open in pairs(doors) do
-        if open then nOpen = nOpen + 1 end
-        if open and not set[key] then set[key] = true; changed = true
-        elseif not open and set[key] then set[key] = nil; changed = true end
-    end
-    if changed then Keypads.Save() end
-    if not Keypads.logged then
-        Keypads.logged = true
-        Log("keypads: %d loaded (on %d marked doors), %d of those doors open", n, (function()
-            local c = 0
-            for _ in pairs(doors) do c = c + 1 end
-            return c
-        end)(), nOpen)
-    end
+    end, function()
+        local changed, nOpen, nDoors = false, 0, 0
+        for key, open in pairs(doors) do
+            nDoors = nDoors + 1
+            if open then nOpen = nOpen + 1 end
+            if open and not set[key] then set[key] = true; changed = true
+            elseif not open and set[key] then set[key] = nil; changed = true end
+        end
+        if changed then Keypads.Save() end
+        if not Keypads.logged then
+            Keypads.logged = true
+            Log("keypads: %d loaded (on %d marked doors), %d of those doors open", n, nDoors, nOpen)
+        end
+    end)
 end
 
 function Keypads.IsOpen(b)
@@ -2165,82 +2346,109 @@ function Quests.Refresh(qb, halfW, halfH, size)
 end
 
 -- Widgets: a clipping canvas the size of the map, one image per layer and a
--- name per sector. Built on first use.
+-- name per sector. Returns a job step that makes one item per step (about
+-- 500 widgets in all: built at once they stalled a frame by 130 ms); ui.world
+-- is set by the last step. Built after a world loads, while the map is closed
+-- (or, if opened before that is done, a few ms per update).
 local function BuildWorld(ui)
     local tree = ui.tree
     local w = { layers = {}, labels = {} }
-    w.clip = NewWidget("/Script/UMG.CanvasPanel", tree)
-    w.clipSlot = Place(ui.root, w.clip, 3)
-    pcall(function() w.clip:SetClipping(1) end)   -- EWidgetClipping::ClipToBounds
-    -- Everything that pans sits in one inner canvas the size of the clip, so
-    -- mouse panning can shift it every frame between full refreshes (PanNow).
-    w.content = NewWidget("/Script/UMG.CanvasPanel", tree)
-    pcall(function()
-        local cs = w.clip:AddChildToCanvas(w.content)
-        cs:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
-        cs:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
-        cs:SetZOrder(1)
+    local tasks = {}
+    local function add(f) tasks[#tasks + 1] = f end
+    add(function()
+        w.clip = NewWidget("/Script/UMG.CanvasPanel", tree)
+        w.clipSlot = Place(ui.root, w.clip, 3)
+        pcall(function() w.clip:SetClipping(1) end)   -- EWidgetClipping::ClipToBounds
+        Show(w.clip, false)   -- shown by RefreshWorld once all is built
+        -- Everything that pans sits in one inner canvas the size of the clip, so
+        -- mouse panning can shift it every frame between full refreshes (PanNow).
+        w.content = NewWidget("/Script/UMG.CanvasPanel", tree)
+        pcall(function()
+            local cs = w.clip:AddChildToCanvas(w.content)
+            cs:SetAnchors({ Minimum = { X = 0, Y = 0 }, Maximum = { X = 1, Y = 1 } })
+            cs:SetOffsets({ Left = 0, Top = 0, Right = 0, Bottom = 0 })
+            cs:SetZOrder(1)
+        end)
     end)
+    -- Marker icons first (a load can take tens of ms; best while the world is
+    -- still loading). The NPC, vendor, bag and quest icons are kept loaded by
+    -- the legend, which is built below.
+    for _, path in ipairs({ NPC.IconPath(false), NPC.IconPath(true),
+            Config.DeathBagIcon or "/Game/Textures/GUI/icon_sadskull.icon_sadskull",
+            Config.QuestIcon or "/Game/Textures/GUI/icon_star.icon_star",
+            Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed" }) do
+        add(function() FindOrLoad(path) end)
+    end
     for i in ipairs(WorldLayers) do
-        local img = NewWidget("/Script/UMG.Image", tree)
-        w.layers[i] = { img = img, slot = Place(w.content, img, i) }
-        Show(img, false)
+        add(function()
+            local img = NewWidget("/Script/UMG.Image", tree)
+            w.layers[i] = { img = img, slot = Place(w.content, img, i) }
+            Show(img, false)
+        end)
     end
     for i, lb in ipairs(WorldMap.labels or {}) do
-        local tb = NewWidget("/Script/UMG.TextBlock", tree)
-        local slot = Place(w.content, tb, 1000)
-        slot:SetAutoSize(true)
-        local text = MapsByRow[lb.row] and MapsByRow[lb.row].Name or lb.row
-        SetText(tb, text)
-        Show(tb, false)
-        w.labels[i] = { tb = tb, slot = slot, row = lb.row, u = lb.u, v = lb.v, text = text }
+        add(function()
+            local tb = NewWidget("/Script/UMG.TextBlock", tree)
+            local slot = Place(w.content, tb, 1000)
+            slot:SetAutoSize(true)
+            local text = MapsByRow[lb.row] and MapsByRow[lb.row].Name or lb.row
+            SetText(tb, text)
+            Show(tb, false)
+            w.labels[i] = { tb = tb, slot = slot, row = lb.row, u = lb.u, v = lb.v, text = text }
+        end)
     end
     -- Tram: one tinted strip per track segment (its angle never changes) and a
     -- small diamond per station. Each shows once a level near it is revealed.
     w.tramSegs, w.tramStations = {}, {}
     for _, line in ipairs(TramLines.lines or {}) do
         for j = 1, #line - 3, 2 do
-            local u1, v1, u2, v2 = line[j], line[j + 1], line[j + 2], line[j + 3]
-            local img = NewWidget("/Script/UMG.Image", tree)
-            local slot = Place(w.content, img, 500)
-            img:SetColorAndOpacity(TRAM_COLOR)
-            local _, _, _, ang = WV.Segment(u1, v1, u2, v2, 0, 0, 1)
-            img:SetRenderTransformAngle(ang)
-            Show(img, false)
-            w.tramSegs[#w.tramSegs + 1] = { img = img, slot = slot, u1 = u1, v1 = v1, u2 = u2, v2 = v2,
-                layers = WV.LayersAt(WorldLayers, WorldMap.uu, (u1 + u2) / 2, (v1 + v2) / 2, TramLines.margin) }
+            add(function()
+                local u1, v1, u2, v2 = line[j], line[j + 1], line[j + 2], line[j + 3]
+                local img = NewWidget("/Script/UMG.Image", tree)
+                local slot = Place(w.content, img, 500)
+                img:SetColorAndOpacity(TRAM_COLOR)
+                local _, _, _, ang = WV.Segment(u1, v1, u2, v2, 0, 0, 1)
+                img:SetRenderTransformAngle(ang)
+                Show(img, false)
+                w.tramSegs[#w.tramSegs + 1] = { img = img, slot = slot, u1 = u1, v1 = v1, u2 = u2, v2 = v2,
+                    layers = WV.LayersAt(WorldLayers, WorldMap.uu, (u1 + u2) / 2, (v1 + v2) / 2, TramLines.margin) }
+            end)
         end
     end
     for _, st in ipairs(TramLines.stations or {}) do
-        local img = NewWidget("/Script/UMG.Image", tree)
-        local slot = Place(w.content, img, 502)   -- above its plate (501) and the track (500)
-        img:SetColorAndOpacity(Style.Lit)
-        local icon = SetIcon(img, "tramStation")   -- else a small diamond
-        if not icon then img:SetRenderTransformAngle(45) end
-        Show(img, false)
-        w.tramStations[#w.tramStations + 1] = { img = img, slot = slot, u = st[1], v = st[2], icon = icon,
-            layers = WV.LayersAt(WorldLayers, WorldMap.uu, st[1], st[2], TramLines.margin) }
+        add(function()
+            local img = NewWidget("/Script/UMG.Image", tree)
+            local slot = Place(w.content, img, 502)   -- above its plate (501) and the track (500)
+            img:SetColorAndOpacity(Style.Lit)
+            local icon = SetIcon(img, "tramStation")   -- else a small diamond
+            if not icon then img:SetRenderTransformAngle(45) end
+            Show(img, false)
+            w.tramStations[#w.tramStations + 1] = { img = img, slot = slot, u = st[1], v = st[2], icon = icon,
+                layers = WV.LayersAt(WorldLayers, WorldMap.uu, st[1], st[2], TramLines.margin) }
+        end)
     end
     -- Buttons: the game's icon for the kind (a square if it cannot be loaded)
     -- and a short name beside it.
     w.buttons = {}
     for _, b in ipairs(Buttons) do
-        local img = NewWidget("/Script/UMG.Image", tree)
-        local slot = Place(w.content, img, 502)
-        img:SetColorAndOpacity(BUTTON_COLOR[b.kind] or Style.Lit)
-        local icon = SetIcon(img, ButtonIcon(b))
-        Show(img, false)
-        local tb = NewWidget("/Script/UMG.TextBlock", tree)
-        local tslot = Place(w.content, tb, 1001, 0, 0.5)
-        tslot:SetAutoSize(true)
-        SetText(tb, ButtonLabel(b))
-        Show(tb, false)
-        if b.kind == "keypad" then b.key = Keypads.Key(b) end
-        w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b, text = ButtonLabel(b), icon = icon,
-            layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
+        add(function()
+            local img = NewWidget("/Script/UMG.Image", tree)
+            local slot = Place(w.content, img, 502)
+            img:SetColorAndOpacity(BUTTON_COLOR[b.kind] or Style.Lit)
+            local icon = SetIcon(img, ButtonIcon(b))
+            Show(img, false)
+            local tb = NewWidget("/Script/UMG.TextBlock", tree)
+            local tslot = Place(w.content, tb, 1001, 0, 0.5)
+            tslot:SetAutoSize(true)
+            SetText(tb, ButtonLabel(b))
+            Show(tb, false)
+            if b.kind == "keypad" then b.key = Keypads.Key(b) end
+            w.buttons[#w.buttons + 1] = { img = img, slot = slot, tb = tb, tslot = tslot, b = b, text = ButtonLabel(b), icon = icon,
+                layers = WV.MarkerLayers(WorldLayers, WorldMap.uu, b) }
+        end)
     end
     -- Bed: the game's bed icon (a plain square if it cannot be loaded) and a label.
-    do
+    add(function()
         local img = NewWidget("/Script/UMG.Image", tree)
         local tex = FindOrLoad(Config.BedIcon or "/Game/Textures/GUI/Icons/icon_bed.icon_bed")
         if tex then img:SetBrushFromTexture(tex, false) end
@@ -2252,39 +2460,46 @@ local function BuildWorld(ui)
         tslot:SetAutoSize(true)
         Show(tb, false)
         w.bed = { img = img, slot = slot, tb = tb, tslot = tslot }
-    end
+    end)
     w.bags = {}   -- death bags: widgets on first use (RefreshWorld)
     -- Waypoints get their widgets on first use (RefreshWorld). A small cross
     -- marks the view centre while panned: that is where P drops a waypoint.
     w.waypoints = {}
     w.cross = {}
     for i, sz in ipairs({ { 14, 2 }, { 2, 14 } }) do
-        local img = NewWidget("/Script/UMG.Image", tree)
-        local slot = Place(w.clip, img, 1003)
-        img:SetColorAndOpacity(WAYPOINT_COLOR)
-        slot:SetSize({ X = sz[1], Y = sz[2] })
-        slot:SetPosition({ X = 0, Y = 0 })
-        Show(img, false)
-        w.cross[i] = img
+        add(function()
+            local img = NewWidget("/Script/UMG.Image", tree)
+            local slot = Place(w.clip, img, 1003)
+            img:SetColorAndOpacity(WAYPOINT_COLOR)
+            slot:SetSize({ X = sz[1], Y = sz[2] })
+            slot:SetPosition({ X = 0, Y = 0 })
+            Show(img, false)
+            w.cross[i] = img
+        end)
     end
-    w.legend = Legend.Build(ui, w.clip)
-    w.keyHelp = KeyHelp.Build(ui, w.clip)
+    add(function() w.legend = Legend.Build(ui, w.clip) end)
+    add(function() w.keyHelp = KeyHelp.Build(ui, w.clip) end)
     -- The train icon has see-through gaps; a dark plate behind it keeps the
     -- track from showing through. (Made last, so the widget order above stays.)
-    for _, st in ipairs(w.tramStations) do
-        if st.icon then
-            st.plate = NewWidget("/Script/UMG.Image", tree)
-            st.plateSlot = Place(w.content, st.plate, 501)
-            st.plate:SetColorAndOpacity(TramLines.plate)
-            Show(st.plate, false)
-        end
+    for i in ipairs(TramLines.stations or {}) do
+        add(function()
+            local st = w.tramStations[i]
+            if st and st.icon then
+                st.plate = NewWidget("/Script/UMG.Image", tree)
+                st.plateSlot = Place(w.content, st.plate, 501)
+                st.plate:SetColorAndOpacity(TramLines.plate)
+                Show(st.plate, false)
+            end
+        end)
     end
-    w.quests = Quests.Build(ui, w.clip)
-    w.questSpots = {}   -- quest waypoint widgets: made on first use (RefreshWorld)
-    ui.world = w
-    local L = State.layout
-    if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
-    return w
+    add(function()
+        w.quests = Quests.Build(ui, w.clip)
+        w.questSpots = {}   -- quest waypoint widgets: made on first use (RefreshWorld)
+        local L = State.layout
+        if L then SetBox(w.clipSlot, L.mapW, L.mapH, 0, L.mapY) end
+        ui.world = w
+    end)
+    return Jobs.Each(tasks, function(f) f() end)
 end
 
 local function HideWorld(ui)
@@ -2339,7 +2554,24 @@ function State.CPos(slot, x, y) State.Pos(slot, x - State.tx, y - State.ty) end
 
 local function RefreshWorld(ui, pawn)
     local L = State.layout
-    local w = ui.world or BuildWorld(ui)
+    local w = ui.world
+    if not w then   -- opened before the map was built: a few ms per update
+        Jobs.Launch("build", BuildWorld, ui)
+        Jobs.Run("build", Config.WorldMapBuildMs or 4)
+        w = ui.world
+        if not w then
+            if not ui.drawing then
+                ui.drawing = true
+                SetText(ui.title, "Facility map")
+                SetText(ui.unknown, "Drawing the map...")
+                Show(ui.unknown, true)
+                Show(ui.marker, false)
+                ShowPlayers(ui, 0)
+            end
+            return
+        end
+    end
+    ui.drawing = nil
     if not ui.worldOn then
         ui.worldOn = true
         Show(ui.unknown, false)
@@ -2615,7 +2847,7 @@ local function RefreshWorld(ui, pawn)
     end
     State.Mark("bed")
     -- Bed: like a waypoint, kept at the edge when outside the view.
-    if State.tick % 30 == 11 then State.Timed("bed", Bed.Update, pawn, State.tick == 11) end
+    if State.tick % 30 == 11 then Jobs.Launch("bed", Jobs.Once, Bed.Update, pawn, State.tick == 11) end
     local bed = Config.WorldMapBed ~= false and Bed.key and Bed.spots[Bed.key]
     local wb = w.bed
     if bed then
@@ -2645,7 +2877,7 @@ local function RefreshWorld(ui, pawn)
     Show(wb.tb, bed and true or false)
     State.Mark("bags")
     -- Death bags: like the bed, until picked up.
-    if State.tick % 30 == 16 then State.Timed("bag", Bag.Update, pawn, State.tick == 16) end
+    if State.tick % 30 == 16 then Jobs.Launch("bag", Jobs.Once, Bag.Update, pawn, State.tick == 16) end
     local bags = Config.WorldMapDeathBag ~= false and Bag.Spots() or {}
     for i, bag in ipairs(bags) do
         local wg = w.bags[i]
@@ -2739,10 +2971,7 @@ local function RefreshWorld(ui, pawn)
     end
     State.Mark("npcs")
     -- NPCs and vendors: an icon and the name, only inside the view.
-    if State.tick % 30 == 8 then
-        local ok, err = State.Timed("npcs", NPC.Update, pawn, State.tick == 8)
-        if not ok and not NPC.errLogged then NPC.errLogged = true; Log("npcs: %s", tostring(err)) end
-    end
+    if State.tick % 30 == 8 then Jobs.Launch("npcs", NPC.Update, pawn, State.tick == 8) end
     -- One widget pair per NPC (by id), not per slot in the visible list: with
     -- per-slot reuse, one NPC crossing the view edge while walking or panning
     -- shifted every later marker (new text, icon, position) each update.
@@ -2919,14 +3148,15 @@ local function Refresh()
     if WheelTick then WheelTick(pawn) end
     if MouseTick then MouseTick(pawn) end
     State.tick = State.tick + 1
-    if State.tick % 15 == 1 then
-        UpdateLayout(false)
+    -- Twice a second, each in its own update (together they made one slow frame).
+    local t15 = State.tick % 15
+    if t15 == 1 then
         State.Timed("owned maps", function() State.owned, State.ownedKnown = ReadOwnedMaps(pawn) end)
         DetectSector(pawn)
         MarkVisited(State.worldLevel)
-        State.Timed("players", UpdateOthers, pawn)
-    end
-    if State.tick % 300 == 1 and Config.WorldMapKeypads ~= false then State.Timed("keypads", Keypads.Scan, State.pc) end
+    elseif t15 == 3 then State.Timed("players", UpdateOthers, pawn)
+    elseif t15 == 6 then UpdateLayout(false) end
+    if State.tick % 300 == 1 and Config.WorldMapKeypads ~= false then Jobs.Launch("keypads", Keypads.Scan, State.pc) end
     State.Mark("world setup")
     RefreshWorld(ui, pawn)
 end
@@ -3474,12 +3704,9 @@ local function QueueExplore(step)
             end)
             return
         end
-        local t = ({ bed = Bed, bag = Bag, npcs = NPC })[step]
-        local ok, err = State.Timed("explore: " .. step, t.Update, pawn)
-        if not ok and not t.errLogged then
-            t.errLogged = true
-            Log("%s: %s", step, tostring(err))
-        end
+        -- run by Jobs.Step, a little per frame
+        if step == "npcs" then Jobs.Launch("npcs", NPC.Update, pawn)
+        else Jobs.Launch(step, Jobs.Once, step == "bed" and Bed.Update or Bag.Update, pawn) end
     end, "explore " .. step)
 end
 
@@ -3624,6 +3851,28 @@ function State.LevelFix.Run()
     F.at = to + 1
 end
 
+-- A new world (the controller changed): drop what belonged to the old one.
+function State.CheckWorld()
+    GetLocalPC()
+    if State.worldChanged then
+        State.worldChanged = false
+        ResetWorldState()
+    end
+end
+
+-- While the map is closed: build its widgets ahead (a few ms a frame), and
+-- read what the first update needs (quests, opened keypads), so opening the
+-- map does not stall. Starts as soon as there is a player character.
+function State.Prebuild()
+    if State.visible then return end
+    State.CheckWorld()
+    local pawn = GetPawn()
+    if not pawn or not EnsureOverlay(true) then return end
+    Jobs.Launch("build", BuildWorld, State.ui)
+    if Quests.count == nil then Jobs.Launch("quests", Jobs.Once, Quests.Update, pawn) end
+    if Config.WorldMapKeypads ~= false and not Keypads.set then Jobs.Launch("keypads", Keypads.Scan, State.pc) end
+end
+
 local function StartLoop()
     if State.loopStarted then return end
     State.loopStarted = true
@@ -3672,6 +3921,17 @@ local function StartLoop()
                 elseif c == math.floor(every / 2) then QueueExplore("bag")
                 elseif c == math.floor(3 * every / 4) then QueueExplore("npcs") end
             end
+            if Config.WorldMapPrebuild ~= false and n % 15 == 7 and WorldOn() and not Jobs.Running("build")
+                    and (State.worldChanged or not (State.ui and State.ui.world)) then
+                GameThread(State.Prebuild, "prebuild")
+            end
+        end
+        -- Scans and the map build: a little each tick (Jobs).
+        if Jobs.order[1] then
+            GameThread(function()
+                State.CheckWorld()
+                State.Timed("jobs", Jobs.Step, State.visible and 2 or 1.5)
+            end, "jobs")
         end
         return false
     end)
@@ -3996,7 +4256,7 @@ local function DumpDiagnostics()
         Log("Level: %s -> map row %s, facility map layer %s", tostring(level),
             tostring(level and RowForLevel(level)), tostring(State.worldLevel))
         Keypads.logged = false   -- the scan logs its counts again
-        local ok = pcall(Keypads.Scan, pc)
+        local ok = pcall(function() Jobs.Finish(Keypads.Scan(pc)) end)
         local nOpen = 0
         for _ in pairs(Keypads.set or {}) do nOpen = nOpen + 1 end
         Log("Keypads: scan ok=%s, %d marked doors opened in this world (%s)", tostring(ok), nOpen,
@@ -4061,8 +4321,7 @@ Bind(Config.Keys.RemoveWaypoint, nil, function() RemoveWaypoint(false) end)
 Bind(Config.Keys.RemoveWaypoint, { ModifierKey.CONTROL }, function() RemoveWaypoint(true) end)
 Bind(Config.Keys.Debug, { ModifierKey.CONTROL }, DumpDiagnostics)
 
-local Steps = { { nil, 8 }, { { ModifierKey.SHIFT }, 1 }, { { ModifierKey.CONTROL }, 40 } }
-for _, st in ipairs(Steps) do
+for _, st in ipairs({ { nil, 8 }, { { ModifierKey.SHIFT }, 1 }, { { ModifierKey.CONTROL }, 40 } }) do
     local mods, step = st[1], st[2]
     Bind("LEFT_ARROW", mods, function() Pan(-step, 0) end)
     Bind("RIGHT_ARROW", mods, function() Pan(step, 0) end)

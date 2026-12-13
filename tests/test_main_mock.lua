@@ -1740,6 +1740,32 @@ do
     rawset(currentPC, "GetWorld", nil)
 end
 
+-- Map closed in a new world: the facility map is built ahead, hidden, so opening it is instant
+do
+    if visible(hostWidget) then press("KEY_M"); frame() end
+    World.level = "Facility_Office1"
+    local old = hostWidget
+    rawset(currentPC, "__dead", true); rawset(old, "__dead", true)
+    currentPC = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:PersistentLevel.PC_3", {
+        IsLocalController = function() return true end,
+        GetControlRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
+        Pawn = pawn,
+    })
+    frames(60)
+    assert(hostWidget ~= old, "overlay made ahead while closed")
+    local ahead = false
+    for _, l in ipairs(printed) do if l:find("overlay created (ahead, hidden)", 1, true) then ahead = true end end
+    assert(ahead, "logged as made ahead")
+    assert(not visible(hostWidget), "made ahead but not shown")
+    mapBase = hostStart[hostWidget]
+    R = roles()
+    local before = #created
+    press("KEY_M"); frame()
+    assert(visible(hostWidget) and lastText(R.title) == "Facility map" and visible(R.clip), "opens drawn at once")
+    assert(lastText(R.unknown) ~= "Drawing the map...", "no drawing message")
+    assert(#created - before < 20, "no rebuild on open: " .. (#created - before))
+end
+
 -- No refresh errors were logged
 for _, s in ipairs(printed) do
     assert(not s:find("error"), "logged error: " .. s)
