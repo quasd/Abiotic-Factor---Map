@@ -3,7 +3,7 @@ local Config = {}
 
 -- Hotkeys (names from UE4SS's Key table, e.g. "M", "F8", "PAGE_UP").
 Config.Keys = {
-    Toggle         = "M",         -- show / hide the map
+    Toggle         = "M",         -- show / hide the map (not while the game shows the mouse cursor: typing, menus)
     Close          = "ESCAPE",    -- while open: close the map (nil = only Toggle closes it)
     ZoomIn         = "PAGE_UP",   -- while open: zoom in (also the mouse wheel)
     ZoomOut        = "PAGE_DOWN", -- while open: zoom out

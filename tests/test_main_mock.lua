@@ -432,6 +432,13 @@ for _, k in ipairs({ "KEY_O", "KEY_F8", "KEY_RETURN" }) do
     assert(not binds[k], "paper-map key still bound: " .. k)
 end
 
+-- The map key does nothing while the game shows the mouse cursor (typing a crate's name)
+rawset(pc, "bShowMouseCursor", true)
+press("KEY_M")
+frames(2)
+assert(not hostWidget, "map not opened while typing")
+rawset(pc, "bShowMouseCursor", false)
+
 -- Open the map (in the Dam: not part of the test's facility map)
 press("KEY_M")
 frames(2)

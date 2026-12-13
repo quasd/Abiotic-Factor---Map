@@ -4385,7 +4385,24 @@ local function Bind(name, mods, fn)
     if mods then RegisterKeyBind(k, mods, fn) else RegisterKeyBind(k, fn) end
 end
 
-Bind(Config.Keys.Toggle, nil, function() SetVisible(not State.visible) end)
+-- Key binds fire whatever the game is doing: while it shows the mouse cursor (a
+-- text box such as naming a crate, chat, menus, inventory) the key opens nothing.
+Bind(Config.Keys.Toggle, nil, function()
+    if State.visible then SetVisible(false) return end
+    GameThread(function()
+        if State.visible then return end
+        local pc = GetLocalPC()
+        local ok, cursor = pcall(function() return pc.bShowMouseCursor end)
+        if ok and cursor == true then
+            if not State.cursorLogged then
+                State.cursorLogged = true
+                Log("map key ignored: the game shows the mouse cursor (typing or in a menu)")
+            end
+            return
+        end
+        SetVisible(true)
+    end, "open")
+end)
 if Config.Keys.Close and Config.Keys.Close ~= Config.Keys.Toggle then
     Bind(Config.Keys.Close, nil, function() if State.visible then SetVisible(false) end end)
 end
