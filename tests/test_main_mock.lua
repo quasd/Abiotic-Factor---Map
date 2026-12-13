@@ -76,6 +76,20 @@ Obj.__index = function(self, k)
     if k == "IsValid" then return function(o) return not rawget(o, "__dead") end end
     if k == "GetFullName" then return function(s) return s.__name end end
     if k == "GetAddress" then return function(s) return s.__addr end end
+    -- A text block's laid-out size: 0.45 em a character (narrower than the
+    -- mod's guess, as real text is); 0 until it has a font.
+    if k == "GetDesiredSize" then return function(s)
+        local text, size
+        for i = #calls, 1, -1 do
+            local c = calls[i]
+            if c.obj == s.__name then
+                if not text and c.m == "SetText" then text = c.args[1].text end
+                if not size and c.m == "SetFont" then size = c.args[1].Size end
+            end
+            if text and size then break end
+        end
+        return { X = text and size and utf8.len(text) * size * 4 / 3 * 0.45 or 0, Y = size or 0 }
+    end end
     -- any other method: record and return a generic mock (e.g. canvas slot)
     return function(s, ...)
         record(rawget(s, "__name"), k, ...)
@@ -986,7 +1000,10 @@ do
         local kt, tt = keyRow("Arrows")
         local f = lastCall(tt.__name, "SetFont").args[1]
         local tp = slotCall(tt, "SetPosition")
-        assert(tp.X + utf8.len(lastText(tt)) * f.Size * 4 / 3 * 0.55 <= p.X + sz.X, "key help text inside its box")
+        local right = tp.X + utf8.len(lastText(tt)) * f.Size * 4 / 3 * 0.45
+        assert(right <= p.X + sz.X and right >= p.X + sz.X - 3 * f.Size, "key help box fits its measured text")
+        assert(p.X + sz.X == cw.X / 2 and p.Y == -cw.Y / 2, "key help flush in the top-right corner")
+        assert(lp.X == -cw.X / 2 and lp.Y + slotCall(lgBg, "SetSize").Y == cw.Y / 2, "legend flush in the bottom-left corner")
     end
     -- turned off, the main keys go back into the footer, and still fit
     package.loaded["config"].WorldMapKeyHelp = false; frames(2)

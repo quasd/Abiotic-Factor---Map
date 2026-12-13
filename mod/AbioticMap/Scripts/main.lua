@@ -1320,6 +1320,7 @@ local Style = {
     Title  = { R = 0.800, G = 0.820, B = 0.900, A = 1.0 },
     Text   = { R = 0.560, G = 0.600, B = 0.680, A = 1.0 },
     Shadow = { R = 0, G = 0, B = 0, A = 0.7 },
+    panelGap = 0,   -- the key, quest and legend boxes sit flush in the map's corners
     MapShadow = { R = 0, G = 0, B = 0, A = 0.95 },   -- names on the map: they sit on busy floor plans
     Locked = { R = 0.012, G = 0.014, B = 0.018, A = 0.92 },
     Lit    = { R = 1, G = 1, B = 1, A = 1 },
@@ -1590,6 +1591,30 @@ local function StyleText(tb, size, bold, color, justify, strong)
     SetShadow(tb, strong)
     pcall(function() tb:SetJustification(justify or JUSTIFY_CENTER) end)
     pcall(function() tb:SetClipping(CLIP_TO_BOUNDS) end)
+end
+
+-- The width a text block takes on screen. A layout pass measures it (call
+-- only when its text or size changed); if that fails, a guess from the length
+-- (wider than most text: the boxes were too wide with it).
+function Style.TextWidth(tb, text, size, bold)
+    local guess = (utf8.len(text) or #text) * size * PT * GLYPH_W * (bold and 1.08 or 1)
+    if StyleWay.measure == false then return guess, true end
+    local ok, w = pcall(function()
+        tb:ForceLayoutPrepass()
+        return tb:GetDesiredSize().X
+    end)
+    if not ok then
+        StyleWay.measure = false
+        Log("text: cannot measure (%s), box widths are guessed", tostring(w))
+        return guess, true
+    end
+    if type(w) ~= "number" or w <= 0 then return guess, false end   -- not laid out yet: retry later
+    w = w * TextScaleOf(tb)
+    if StyleWay.measure == nil then
+        StyleWay.measure = true
+        Log("text: measured %q: %.0f px (guess %.0f)", text, w, guess)
+    end
+    return w, true
 end
 
 -- Name tags: bold, dark outline (shadow as well, in case the outline is not
@@ -2172,10 +2197,19 @@ function Legend.Refresh(lg, halfW, halfH, size, maxH)
     local sw = math.floor(size * PT * 0.8)            -- swatch size
     local pad = math.max(4, math.floor(size * 0.6))
     local longest = 1
-    for _, lr in ipairs(rows) do longest = math.max(longest, utf8.len(lr.row.text) or #lr.row.text) end
-    local boxW = 3 * pad + sw + math.ceil(longest * size * PT * GLYPH_W)
+    for _, lr in ipairs(rows) do
+        if lr.size ~= size then StyleText(lr.tb, size, false, Style.Title, JUSTIFY_LEFT); lr.size, lr.w = size, nil end
+        if not lr.w then
+            local w, done = Style.TextWidth(lr.tb, lr.row.text, size, false)
+            lr.w = done and w or nil
+            longest = math.max(longest, w)
+        else
+            longest = math.max(longest, lr.w)
+        end
+    end
+    local boxW = 3 * pad + sw + math.ceil(longest)
     local boxH = 2 * pad + #rows * lineH
-    local x0, y0 = -halfW + 6, halfH - 6 - boxH
+    local x0, y0 = -halfW + Style.panelGap, halfH - Style.panelGap - boxH
     State.Size(lg.bgSlot, boxW, boxH)
     State.Pos(lg.bgSlot, x0, y0)
     local sx = x0 + pad + sw / 2
@@ -2188,7 +2222,6 @@ function Legend.Refresh(lg, halfW, halfH, size, maxH)
         elseif shape == "icon" then w, h = sw * 1.25, sw * 1.25 end
         State.Size(lr.slot, w, h)
         State.Pos(lr.slot, sx, y)
-        if lr.size ~= size then StyleText(lr.tb, size, false, Style.Title, JUSTIFY_LEFT); lr.size = size end
         State.Pos(lr.tslot, x0 + 2 * pad + sw, y)
     end
     lg.boxW, lg.boxH = boxW, boxH
@@ -2249,23 +2282,24 @@ function KeyHelp.Refresh(kh, halfW, halfH, size)
     local pad = math.max(4, math.floor(size * 0.6))
     local kw, tw = 1, 1
     for _, r in ipairs(kh.rows) do
-        kw = math.max(kw, utf8.len(r.row.keys) or #r.row.keys)
-        tw = math.max(tw, utf8.len(r.row.text) or #r.row.text)
+        if r.size ~= size then
+            StyleText(r.k, size, true, Style.Title, JUSTIFY_LEFT)
+            StyleText(r.t, size, false, Style.Text, JUSTIFY_LEFT)
+            r.size, r.kw, r.tw = size, nil, nil
+        end
+        local a, b = r.kw, r.tw
+        if not a then local done; a, done = Style.TextWidth(r.k, r.row.keys, size, true); r.kw = done and a or nil end
+        if not b then local done; b, done = Style.TextWidth(r.t, r.row.text, size, false); r.tw = done and b or nil end
+        kw, tw = math.max(kw, a), math.max(tw, b)
     end
-    local cw = size * PT * GLYPH_W
-    kw = math.ceil(kw * cw * 1.08)   -- keys are bold: a little wider
-    local boxW = 3 * pad + kw + math.ceil(tw * cw)
+    kw = math.ceil(kw)
+    local boxW = 3 * pad + kw + math.ceil(tw)
     local boxH = 2 * pad + #kh.rows * lineH
-    local x0, y0 = halfW - 6 - boxW, -halfH + 6
+    local x0, y0 = halfW - Style.panelGap - boxW, -halfH + Style.panelGap
     State.Size(kh.bgSlot, boxW, boxH)
     State.Pos(kh.bgSlot, x0, y0)
     for i, r in ipairs(kh.rows) do
         local y = y0 + pad + (i - 0.5) * lineH
-        if r.size ~= size then
-            StyleText(r.k, size, true, Style.Title, JUSTIFY_LEFT)
-            StyleText(r.t, size, false, Style.Text, JUSTIFY_LEFT)
-            r.size = size
-        end
         State.Pos(r.kslot, x0 + pad, y)
         State.Pos(r.tslot, x0 + 2 * pad + kw, y)
     end
@@ -2338,10 +2372,10 @@ function Quests.Refresh(qb, halfW, halfH, size)
             r.slot:SetAutoSize(true)
             qb.rows[i] = r
         end
-        if r.text ~= ln.text then SetText(r.tb, ln.text); r.text = ln.text end
+        if r.text ~= ln.text then SetText(r.tb, ln.text); r.text, r.w = ln.text, nil end
         if r.size ~= size or r.title ~= ln.title then
             StyleText(r.tb, size, ln.title, ln.title and Quests.color or Style.Text, JUSTIFY_LEFT)
-            r.size, r.title = size, ln.title
+            r.size, r.title, r.w = size, ln.title, nil
         end
     end
     for i = 1, #qb.rows do Show(qb.rows[i].tb, i <= #lines) end
@@ -2351,10 +2385,15 @@ function Quests.Refresh(qb, halfW, halfH, size)
     local lineH = math.ceil(size * PT * LINE_H)
     local pad = math.max(4, math.floor(size * 0.6))
     local longest = 1
-    for _, ln in ipairs(lines) do longest = math.max(longest, utf8.len(ln.text) or #ln.text) end
-    local boxW = 2 * pad + math.ceil(longest * size * PT * GLYPH_W * 1.05)
+    for i, ln in ipairs(lines) do
+        local r = qb.rows[i]
+        local w = r.w
+        if not w then local done; w, done = Style.TextWidth(r.tb, ln.text, size, ln.title); r.w = done and w or nil end
+        longest = math.max(longest, w)
+    end
+    local boxW = 2 * pad + math.ceil(longest)
     local boxH = 2 * pad + #lines * lineH
-    local x0, y0 = -halfW + 6, -halfH + 6
+    local x0, y0 = -halfW + Style.panelGap, -halfH + Style.panelGap
     State.Size(qb.bgSlot, boxW, boxH)
     State.Pos(qb.bgSlot, x0, y0)
     for i = 1, #lines do State.Pos(qb.rows[i].slot, x0 + pad, y0 + pad + (i - 0.5) * lineH) end
@@ -2716,7 +2755,7 @@ local function RefreshWorld(ui, pawn)
     KeyHelp.Refresh(w.keyHelp, halfW, halfH, boxSize)
     Quests.Refresh(w.quests, halfW, halfH, boxSize)   -- top-left, above the legend
     Legend.Refresh(w.legend, halfW, halfH, boxSize,
-        2 * halfH - 18 - math.max(w.keyHelp.boxH or 0, w.quests.boxH or 0))
+        2 * halfH - 3 * Style.panelGap - math.max(w.keyHelp.boxH or 0, w.quests.boxH or 0))
     State.Mark("label sizes")
     -- Names on the map shrink as you zoom out (down to 7 pt), so they do not crowd it.
     local zs = Clamp(math.sqrt((Config.WorldMapButtonLabelSpan or 9000) / span), 0.55, 1)
@@ -2724,13 +2763,13 @@ local function RefreshWorld(ui, pawn)
     local bsize = math.max(7, math.floor((size - 2) * zs + 0.5))      -- button, waypoint and bed names
     local taken = {}   -- screen boxes already used by a button name or a box: { x1, y1, x2, y2 }
     if State.legend and w.legend.boxW then
-        taken[#taken + 1] = { -halfW, halfH - 6 - w.legend.boxH, -halfW + 6 + w.legend.boxW, halfH }
+        taken[#taken + 1] = { -halfW, halfH - Style.panelGap - w.legend.boxH, -halfW + Style.panelGap + w.legend.boxW, halfH }
     end
     if w.keyHelp.boxW then
-        taken[#taken + 1] = { halfW - 6 - w.keyHelp.boxW, -halfH, halfW, -halfH + 6 + w.keyHelp.boxH }
+        taken[#taken + 1] = { halfW - Style.panelGap - w.keyHelp.boxW, -halfH, halfW, -halfH + Style.panelGap + w.keyHelp.boxH }
     end
     if w.quests.boxW then
-        taken[#taken + 1] = { -halfW, -halfH, -halfW + 6 + w.quests.boxW, -halfH + 6 + w.quests.boxH }
+        taken[#taken + 1] = { -halfW, -halfH, -halfW + Style.panelGap + w.quests.boxW, -halfH + Style.panelGap + w.quests.boxH }
     end
     local function free(x1, y1, x2, y2)
         for _, t in ipairs(taken) do
