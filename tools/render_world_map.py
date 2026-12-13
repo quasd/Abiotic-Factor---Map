@@ -61,6 +61,36 @@ FLOOR_MESH_MAX_THICK = 120.0
 # Rocks are cave floor in the cave levels, but in the persistent level they are
 # the cliffs and arches above the tram tunnels: drawn there they make stray slabs.
 ROCK_MESH = 'Rock'
+# Office wall panels laid flat and scaled up (to 85 m) are the floor of big
+# halls: they pass the size limit if more walls stand on them than hang under
+# them (most are ceilings). In the persistent level they do not join parts
+# (see split_parts).
+PANEL_MESH = 'SM_Wall_Office_'
+PANEL_WALL_DZ = (150.0, 1500.0)   # a wall starts / ends within this of the panel
+
+
+def inside_quad(q, pts):
+    """Points inside a convex quad (either winding)."""
+    side = []
+    for i in range(4):
+        e, d = q[(i + 1) % 4] - q[i], pts - q[i]
+        side.append(e[0] * d[:, 1] - e[1] * d[:, 0])
+    side = np.stack(side, 1)
+    return (side >= 0).all(1) | (side <= 0).all(1)
+
+
+def is_floor_panel(quad, z, walls):
+    """More walls stand on the panel than hang under it."""
+    if not walls:
+        return False
+    c = np.array([w[0].mean(0) for w in walls])
+    lo = np.array([w[1] for w in walls])
+    hi = np.array([w[2] for w in walls])
+    near, far = PANEL_WALL_DZ
+    ins = inside_quad(quad, c)
+    above = (ins & (lo >= z - near) & (lo < z + far)).sum()
+    below = (ins & (hi <= z + near) & (hi > z - far)).sum()
+    return above > below
 
 
 def row_for(level):
@@ -90,7 +120,7 @@ def classify(meshdir, bounds, level_tf):
     for f in sorted(files):
         lv = os.path.basename(f)[:-4]
         lrot, lt = level_tf.get(lv, (np.eye(3), np.zeros(3)))
-        floors, walls = [], []
+        floors, walls, loose = [], [], set()
         for line in open(f):
             r = line.rstrip('\n').split('\t')
             b = bounds.get(r[0])
@@ -102,7 +132,8 @@ def classify(meshdir, bounds, level_tf):
             ext = [np.linalg.norm(ax[i]) * e[i] for i in range(3)]
             # (not in the persistent level: its hallways would join its parts into one)
             named = FLOOR_MESH in r[0] and lv != 'Facility'
-            if max(ext) * 2 > MAX_MESH and not named:
+            big = max(ext) * 2 > MAX_MESH and not named   # (a big panel: floor only)
+            if big and PANEL_MESH not in r[0]:
                 continue
             if lv == 'Facility' and ROCK_MESH in r[0].rsplit('/', 1)[-1]:
                 continue
@@ -120,11 +151,17 @@ def classify(meshdir, bounds, level_tf):
             # floor, a rock; the outline is the face across the thin or the upright
             # axis, not always local Z)
             if up > 0.9 and s[1] >= 50 and (s[0] < 0.25 * s[1] or (named and 2 * s[0] <= FLOOR_MESH_MAX_THICK)):
+                if big:
+                    loose.add(len(floors))
                 floors.append((outline(thin), c[:, 2].max()))
-            elif up < 0.2 and s[0] < 60 and np.ptp(c[:, 2]) >= WALL_MIN_H and s[2] >= 100:
+            elif not big and up < 0.2 and s[0] < 60 and np.ptp(c[:, 2]) >= WALL_MIN_H and s[2] >= 100:
                 walls.append((outline(int(np.argmax(ups))), c[:, 2].min(), c[:, 2].max()))
+        if loose:   # big panels: only real floors stay
+            keep = [i for i, f in enumerate(floors) if i not in loose or is_floor_panel(f[0], f[1], walls)]
+            loose = {k for k, i in enumerate(keep) if i in loose}
+            floors = [floors[i] for i in keep]
         if floors:
-            out[lv] = {'floor': floors, 'wall': walls}
+            out[lv] = {'floor': floors, 'wall': walls, 'loose': loose}
     return out
 
 
@@ -135,23 +172,50 @@ PART_MIN_AREA = 20e4   # parts with less floor (cm^2) are dropped as strays
 def split_parts(geo, uu):
     """The persistent level ("Facility") holds the connecting geometry: tunnels,
     tram stations, halls between sectors. Split it into connected floor parts,
-    each its own layer, so the mod can reveal them one by one."""
+    each its own layer, so the mod can reveal them one by one.
+    Loose floors (huge hall panels) do not join parts: each goes to the part
+    it overlaps most, and those over no part form parts of their own."""
     q = np.concatenate([f[0] for f in geo['floor']])
     lo = q.min(0) - 2 * PART_GAP
     W, H = np.ceil((q.max(0) + 2 * PART_GAP - lo) / uu).astype(int)
-    m = Image.new('L', (W, H), 0)
-    d = ImageDraw.Draw(m)
-    for quad, _ in geo['floor']:
-        d.polygon([tuple(p) for p in (quad - lo) / uu], fill=255)
-    floor = np.asarray(m) > 0
-    lab, n = ndimage.label(ndimage.binary_dilation(floor, iterations=max(1, int(PART_GAP / uu))))
+    loose = geo.get('loose', set())
+    grow = max(1, int(PART_GAP / uu))
+
+    def raster(floors):
+        m = Image.new('L', (W, H), 0)
+        d = ImageDraw.Draw(m)
+        for quad, _ in floors:
+            d.polygon([tuple(p) for p in (quad - lo) / uu], fill=255)
+        return np.asarray(m) > 0
+    fixed = [f for i, f in enumerate(geo['floor']) if i not in loose]
+    floor = raster(fixed)
+    lab, n = ndimage.label(ndimage.binary_dilation(floor, iterations=grow))
+    # A loose floor joins the part it overlaps most (its pixels take that
+    # label, so walls on it follow); loose floors over no part are labelled
+    # among themselves.
+    alone, home = [], {}
+    for i in sorted(loose):
+        m = raster([geo['floor'][i]])
+        under = lab[m]
+        under = under[under > 0]
+        if under.size:
+            home[i] = int(np.bincount(under).argmax())
+            lab[m & (lab == 0)] = home[i]
+        else:
+            alone.append(i)
+    if alone:
+        lab2, n2 = ndimage.label(ndimage.binary_dilation(raster([geo['floor'][i] for i in alone]), iterations=grow) & (lab == 0))
+        lab = np.where(lab2 > 0, lab2 + n, lab)
+        n += n2
+    if loose:
+        floor = floor | raster([geo['floor'][i] for i in loose])
 
     def part_of(quad):
         c = ((quad.mean(0) - lo) / uu).astype(int)
         return lab[min(max(c[1], 0), H - 1), min(max(c[0], 0), W - 1)]
     parts = {}
-    for f in geo['floor']:
-        parts.setdefault(part_of(f[0]), {'floor': [], 'wall': []})['floor'].append(f)
+    for i, f in enumerate(geo['floor']):
+        parts.setdefault(home.get(i) or part_of(f[0]), {'floor': [], 'wall': []})['floor'].append(f)
     for w in geo['wall']:
         k = part_of(w[0])
         if k in parts:
