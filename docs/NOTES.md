@@ -190,7 +190,11 @@ AbioticFactor-Win64-Shipping ...
 UE4SS registers its Lua LoadMap pre/post callbacks in `LuaMod::on_program_start` for every install, whether or not any mod uses them. Its detour then copies the `FURL` by value with a layout that doesn't match this engine build, so UE4SS alone crashes the same way. The fix:
 
 - `install.sh` sets `HookLoadMap = 0` in `ue4ss/UE4SS-settings.ini`. `--mod-only` applies it too.
-- AbioticMap no longer calls `RegisterLoadMapPostHook`. It notices a new world when the cached local PlayerController becomes invalid, then drops its widget and per-world state.
+- AbioticMap no longer calls `RegisterLoadMapPostHook`. It notices a new world on its controller tick hook: the local controller's name changed (each spawned controller gets a new number; the address can be reused). It then drops its widgets and per-world state without touching them.
+
+## Crash after rejoining: IsValid on a freed object (fixed 2026-12-13)
+
+Rejoining the server from the main menu crashed ~3 s after loading: `EXCEPTION_ACCESS_VIOLATION reading 0x683fe98c` in `UE4SS.dll+8a672f` `UObjectBase::GetInternalIndex`, called from Lua `UObject:IsValid` (lambda_17 of `setup_member_functions`), called by the mod. The old code found a new world by `IsValid` on the cached menu controller. That stayed "valid" until the GC that runs as the loading screen drops; after it, `IsValid` read the freed object and crashed (`pcall` does not catch it). UE4SS `IsValid` dereferences the object, so it is not safe on a pointer that may be freed. The mod now never checks objects of an old world (see above). Symbols: the zDEV UE4SS zip of the same build has `UE4SS.pdb`; its `UE4SS.dll` is byte-identical to the release one.
 
 ## Crash right after joining a server: the game's own (not the mod)
 

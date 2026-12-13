@@ -72,7 +72,13 @@ local function MockObj(name, fields)
     o.__name, o.__addr = name, nextAddr
     return setmetatable(o, Obj)
 end
+local freedTouch     -- first touch of an object of a world that was garbage collected
 Obj.__index = function(self, k)
+    if rawget(self, "__freed") and not freedTouch then freedTouch = rawget(self, "__name") .. ":" .. k end
+    if k == "GetFName" then return function(s)
+        local n = rawget(s, "__name"):match("([^%.:%s]+)$")
+        return { ToString = function() return n end }
+    end end
     if k == "IsValid" then return function(o) return not rawget(o, "__dead") end end
     if k == "GetFullName" then return function(s) return s.__name end end
     if k == "GetAddress" then return function(s) return s.__addr end end
@@ -361,7 +367,7 @@ local function flush()
     while #gameQueue > 0 or (hooks[TICK] and GameThreadPending() > 0) do
         local q = gameQueue; gameQueue = {}
         for _, fn in ipairs(q) do fn() end
-        if hooks[TICK] then hooks[TICK]({ get = function() return currentPC end }) end
+        if hooks[TICK] then hooks[TICK]({ get = function() return currentPC or pc end }) end
         guard = guard + 1
         assert(guard < 100, "game thread queue does not settle")
     end
@@ -548,7 +554,9 @@ end
 -- New world (e.g. back to menu and load a save): old PC and widget die, a new PC appears.
 World.level = "Facility_Office1"
 local oldHost = hostWidget
+-- freed: the mod must not touch them at all (IsValid on freed memory crashes the game)
 rawset(pc, "__dead", true); rawset(oldHost, "__dead", true)
+rawset(pc, "__freed", true); rawset(oldHost, "__freed", true)
 currentPC = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:PersistentLevel.PC_2", {
     IsLocalController = function() return true end,
     GetControlRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
@@ -556,6 +564,8 @@ currentPC = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:Per
 })
 frames(2)
 assert(hostWidget ~= oldHost, "overlay rebuilt for the new world")
+assert(not freedTouch, "touched an object of the old world: " .. tostring(freedTouch))
+rawset(pc, "__freed", nil); rawset(oldHost, "__freed", nil)
 assert(lastCall(hostWidget.__name, "AddToViewport"), "new overlay added to viewport")
 mapBase = hostStart[hostWidget]
 R = roles()
@@ -1777,6 +1787,8 @@ do
     World.level = "Facility_Office1"
     local old = hostWidget
     rawset(currentPC, "__dead", true); rawset(old, "__dead", true)
+    local oldPC = currentPC
+    rawset(oldPC, "__freed", true); rawset(old, "__freed", true)
     currentPC = MockObj("Abiotic_PlayerController_C /Game/Maps/Facility.Facility:PersistentLevel.PC_3", {
         IsLocalController = function() return true end,
         GetControlRotation = function() return { Pitch = 0, Yaw = 0, Roll = 0 } end,
@@ -1787,6 +1799,8 @@ do
     frames(60)
     os.clock = realClock
     assert(hostWidget ~= old, "overlay made ahead while closed")
+    assert(not freedTouch, "touched an object of the old world: " .. tostring(freedTouch))
+    rawset(oldPC, "__freed", nil); rawset(old, "__freed", nil)
     local ahead = false
     for _, l in ipairs(printed) do if l:find("overlay created (ahead, hidden)", 1, true) then ahead = true end end
     assert(ahead, "logged as made ahead")

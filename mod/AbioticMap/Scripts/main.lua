@@ -23,17 +23,38 @@ end
 -- world alive on travel: "Fatal world leaks detected ... WidgetComponent ... (async)".
 -- So the mod's work runs from the player controller's ReceiveTick (game thread, every
 -- frame); ExecuteInGameThread only registers that hook. A key keeps one call queued.
--- TickContext: the ticking player controller while the queue runs (GetLocalPC
--- uses it after a world change instead of walking all objects).
+-- TickContext: our (local) player controller while the queue runs; the queue only
+-- runs on its tick. A new controller means a new world: OnNewWorld drops every
+-- object the mod kept, unchecked. Checking a freed object (IsValid included) reads
+-- freed memory and crashes the game once the old world is garbage collected.
+-- Controllers are told apart by name: each spawned one gets a new number, while a
+-- new one can reuse the old one's address.
 TickContext = nil
+OnNewWorld = nil
 do
     local TICK = "/Game/Blueprints/Meta/Abiotic_PlayerController.Abiotic_PlayerController_C:ReceiveTick"
     local q, keys, hooked, pending, nextTry, failLogged = {}, {}, false, false, 0, false
+    local localName
     local function Drain(ctx)
         if #q == 0 then return end
+        local ok, c, name = pcall(function()
+            local c = ctx:get()
+            return c, c:GetFName():ToString()
+        end)
+        if not ok or not c then return end
+        if name ~= localName then
+            local okL, isLocal = pcall(function() return c:IsLocalController() end)
+            if not (okL and isLocal) then return end   -- another player's controller (host)
+            local had = localName ~= nil
+            localName = name
+            if had and OnNewWorld then
+                local okW, err = pcall(OnNewWorld, name)
+                if not okW then Log("new world: %s", tostring(err)) end
+            end
+        end
         local run = q
         q, keys = {}, {}
-        TickContext = ctx
+        TickContext = c
         for i = 1, #run do
             local ok, err = pcall(run[i])
             if not ok then Log("game thread task: %s", tostring(err)) end
@@ -493,23 +514,14 @@ local Beacons = {
 }
 
 local function GetLocalPC()
-    if Valid(State.pc) then return State.pc end
-    -- A cached controller that went invalid means a new world was loaded (main menu,
-    -- save, server travel). Detected by polling: UE4SS's LoadMap hook crashes this game,
-    -- so RegisterLoadMapPostHook is not used (see docs/NOTES.md).
-    if State.pc ~= nil then State.worldChanged = true; FindCache = {} end
-    State.pc = nil
-    -- The controller whose tick runs the queue, if it is ours (cheap).
+    -- On the game thread queue: the ticking controller, ours (see GameThread). A new
+    -- world (main menu, save, server travel) is noticed there, not by checking the
+    -- old controller: UE4SS's LoadMap hook crashes this game (see docs/NOTES.md).
     if TickContext then
-        local ok, pc = pcall(function()
-            local c = TickContext:get()
-            if c:IsValid() and c:IsLocalController() then return c end
-        end)
-        if ok and pc then
-            State.pc = pc
-            return pc
-        end
+        State.pc = TickContext
+        return TickContext
     end
+    if State.pc ~= nil then return State.pc end   -- outside the queue: the last tick's
     local pcs = FindAllOf("PlayerController")
     if pcs then
         for _, pc in ipairs(pcs) do
@@ -1921,9 +1933,12 @@ local KEY_LABELS = { PAGE_UP = "PgUp", PAGE_DOWN = "PgDn", HOME = "Home", END = 
     DEL = "Del", INSERT = "Ins", ESCAPE = "Esc", SPACE = "Space", BACKSPACE = "Bksp" }
 local function KeyLabel(k) return KEY_LABELS[k] or k end
 
+-- A new world: forget what belonged to the old one, without touching it (its objects
+-- may be freed; the engine already removed its viewport widgets).
 local function ResetWorldState()
-    if Valid(State.widget) then pcall(function() State.widget:RemoveFromParent() end) end
     State.widget, State.ui = nil, nil
+    State.pc = nil
+    IconCache = {}
     State.detectedRow, State.level = nil, nil
     Quests.count, State.anchor = nil, nil   -- flags and map widgets are per world
     State.lastFix, State.located, State.viewU, State.viewV = nil, nil, nil, nil   -- a fix is per world
@@ -1934,10 +1949,8 @@ local function ResetWorldState()
     State.layout = nil
     WorldTex, WorldTexFailed = {}, {}
     State.others, State.selfPager = {}, false
-    if Valid(Plates.widget) then pcall(function() Plates.widget:RemoveFromParent() end) end
     Plates.widget, Plates.ui, Plates.hidden, Plates.info = nil, nil, false, {}
     Plates.tags = {}
-    if Valid(Beacons.widget) then pcall(function() Beacons.widget:RemoveFromParent() end) end
     Beacons.widget, Beacons.ui, Beacons.hidden = nil, nil, false
     Beacons.tags, Beacons.pawnAddr = {}, nil
     Bag.key = nil
@@ -3175,11 +3188,6 @@ end
 local function Refresh()
     State.refreshQueued = false
     if not State.visible then return end
-    GetLocalPC()
-    if State.worldChanged then
-        State.worldChanged = false
-        ResetWorldState()
-    end
     if not EnsureOverlay() then return end
     if State.widgetHidden then
         State.widgetHidden = false
@@ -3568,12 +3576,7 @@ local function RefreshPlates()
     if State.visible or not (Plates.on or Beacons.On()) then HideAll3D() return end
     Plates.tick = Plates.tick + 1
     -- Re-find the controller only now and then; GetLocalPC scans all controllers.
-    local pc = State.pc
-    if not Valid(pc) then pc = (Plates.tick % 15 == 1) and GetLocalPC() or nil end
-    if State.worldChanged then
-        State.worldChanged = false
-        ResetWorldState()
-    end
+    local pc = GetLocalPC()
     if not pc then HideAll3D() return end
     local pawn = pc.Pawn
     if not Valid(pawn) then HideAll3D() return end
@@ -3906,21 +3909,12 @@ function State.LevelFix.Run()
     F.at = to + 1
 end
 
--- A new world (the controller changed): drop what belonged to the old one.
-function State.CheckWorld()
-    GetLocalPC()
-    if State.worldChanged then
-        State.worldChanged = false
-        ResetWorldState()
-    end
-end
 
 -- While the map is closed: build its widgets ahead (a few ms a frame), and
 -- read what the first update needs (quests, opened keypads), so opening the
 -- map does not stall. Starts as soon as there is a player character.
 function State.Prebuild()
     if State.visible then return end
-    State.CheckWorld()
     local pawn = GetPawn()
     if not pawn or not EnsureOverlay(true) then return end
     Jobs.Launch("build", BuildWorld, State.ui)
@@ -3982,14 +3976,13 @@ local function StartLoop()
             -- (only once nothing has stalled for 5 s: a load while the game streams waits for it)
     if Config.WorldMapPrebuild ~= false and n % 15 == 7 and WorldOn() and not Jobs.Running("build")
             and os.clock() - (State.hitchAt or -1e9) > 5
-                    and (State.worldChanged or not (State.ui and State.ui.world)) then
+                    and not (State.ui and State.ui.world) then
                 GameThread(State.Prebuild, "prebuild")
             end
         end
         -- Scans and the map build: a little each tick (Jobs).
         if Jobs.order[1] then
             GameThread(function()
-                State.CheckWorld()
                 State.Timed("jobs", Jobs.Step, State.visible and 2 or 1.5)
             end, "jobs")
         end
@@ -4163,6 +4156,13 @@ local function FindLookEvents(pawn)
 end
 
 -- Give look input back (map closed, mouse panning off, or a new world).
+-- A new world (our controller changed; see GameThread).
+OnNewWorld = function(name)
+    Mouse.pc = nil
+    ResetWorldState()
+    Log("new world (%s): dropped the old world's objects", name)
+end
+
 MouseRelease = function()
     if Mouse.pc and Valid(Mouse.pc) then
         pcall(function() Mouse.pc:SetIgnoreLookInput(false) end)
