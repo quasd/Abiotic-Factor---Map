@@ -13,7 +13,8 @@
 # The script never edits Steam's launch options. Set them yourself (see README).
 set -euo pipefail
 
-# v4.0.0 crashed the game ~8 s after joining a server (2026-12-13, no dump), so 3.0.1 stays.
+# v4.0.0 hangs the game on LoadAsset from a game-thread callback (upstream #1504, fixed
+# after v4.0.0 by #1505), so 3.0.1 stays until a release has that fix.
 UE4SS_VERSION="v3.0.1-553-gc68f4f7"
 UE4SS_ZIP_NAME="UE4SS_${UE4SS_VERSION}.zip"
 UE4SS_URL="https://github.com/UE4SS-RE/RE-UE4SS/releases/download/experimental/${UE4SS_ZIP_NAME}"

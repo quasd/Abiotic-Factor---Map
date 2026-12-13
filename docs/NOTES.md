@@ -9,10 +9,14 @@
 - UE4SS: `UE4SS_v3.0.1-553-gc68f4f7.zip` from the RE-UE4SS "experimental" release,
   sha256 `2475bd3537f61115607ec2f105da5018f2f783f5b09ab75357c38201974b495f`. It loads through the
   `dwmapi.dll` proxy, so Proton needs `WINEDLLOVERRIDES="dwmapi=n,b"`.
-- UE4SS v4.0.0 (2026-11-12, has the 'Out' table fix #1452) was tried on 2026-12-13: the game closed
-  ~8 s after joining a server, no crash dump, and once `collectgarbage("count")` returned nil inside
-  a game-thread task (Lua does that when called during its own GC). Back on 3.0.1; `install.sh`
-  replaces a UE4SS version it installed (removes old files the other version does not ship).
+- UE4SS v4.0.0 (2026-11-12, has the 'Out' table fix #1452) was tried on 2026-12-13: the game stopped
+  ~8 s after joining a server, no crash dump, log ending on "Asset loaded". Cause: upstream bug #1504,
+  a deadlock. A Lua callback on the game thread (script hook or game-thread task) holds
+  `m_thread_actions_mutex`; `LoadAsset` of an unloaded asset waits for the async loading thread, which
+  waits for that mutex in the StaticConstructObject post-hook. The mod loads icons and widget assets
+  from its ReceiveTick hook, so v4.0.0 hangs. Fixed in #1505 (merged 2026-11-23), not released yet.
+  Back on 3.0.1; `install.sh` replaces a UE4SS version it installed (removes old files the other
+  version does not ship). Move to a release after v4.0.0 that has #1505.
 
 ## Map data
 
