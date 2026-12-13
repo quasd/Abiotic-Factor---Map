@@ -36,13 +36,15 @@ end
 -- in level `current` (nil if unknown).
 --   * the current level: fully opaque, drawn on top;
 --   * levels whose floors span the player's height (+-margin): nearly opaque;
---   * other levels: faint, or hidden where they lie under or over the current
---     level (stacked floors such as the three office levels).
+--   * other levels: faint, and dimmer still where they lie under or over the
+--     current level (stacked floors such as the three office levels). They
+--     are drawn below it, so they show only where it has no floor.
 -- Returns { [i] = { alpha = a, z = order } } (higher z drawn later).
 function W.Arrange(layers, uu, pz, current, opts)
     opts = opts or {}
     local margin = opts.margin or 400
     local faint = opts.faint or 0.4
+    local stacked = math.min(opts.stacked or 0.25, faint)
     local cur
     for i, l in ipairs(layers) do if l.level == current then cur = i end end
     local curBox = cur and { W.Box(layers[cur], uu) }
@@ -54,7 +56,7 @@ function W.Arrange(layers, uu, pz, current, opts)
         elseif pz and pz >= l.zmin - margin and pz <= l.zmax + margin then
             a = 0.9
         elseif curBox and W.OverlapFraction(curBox, { W.Box(l, uu) }) > 0.15 then
-            a = 0
+            a = stacked
         else
             a = faint
         end

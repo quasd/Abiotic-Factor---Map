@@ -92,7 +92,7 @@ Textures used for UI: `/Game/Textures/GUI/Icons/icon_objective_circle` (a 64 px 
 - **Runtime:**
   - The PNGs load with `Default__KismetRenderingLibrary:ImportFileAsTexture2D(pc, path)`. The path uses backslashes; the function name is present in the shipped exe.
   - The layers sit in a canvas clipped with `SetClipping(1)` (ClipToBounds). Off-screen and unrevealed layers are not textured.
-  - Opacity and order come from `worldview.lua` (`Arrange`).
+  - Opacity and order come from `worldview.lua` (`Arrange`). Floors stacked over or under the current level are dim (0.25) and drawn below it, so they show only where it has no floor. Until 2026-12-13 they were hidden, which left blank areas, e.g. the parts of Office 2 beside Office 1.
 - **Persistent level:** `Facility.umap` itself holds the connecting geometry (tunnels, tram stations, halls). Standing there, the floor's level is `Facility`. Before this change it had no layer, so the pin sat in empty space.
   - The renderer splits its floors into connected parts: a 2 m gap, at least 20 m² of floor. The result is 45 layers `Facility#n` (`Facility_partNN.png`, `part = true`).
   - Each part lists `near`: the streamed levels whose floor it touches, within 3 m and with overlapping heights.

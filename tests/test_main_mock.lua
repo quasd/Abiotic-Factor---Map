@@ -821,7 +821,13 @@ do
     local brush = lastCall(imgs[1].__name, "SetBrushFromTexture")
     assert(visible(imgs[1]) and brush and brush.args[1].__name:find("worldmap\\Facility_Office1.png", 1, true),
         "office1 layer textured: " .. tostring(brush and brush.args[1].__name))
-    assert(not visible(imgs[2]), "office2 stacked over the current level: hidden")
+    do   -- office2 is stacked over the current level: dim, and drawn below it
+        local c = lastCall(imgs[2].__name, "SetColorAndOpacity")
+        assert(visible(imgs[2]) and c and math.abs(c.args[1].A - 0.25) < 1e-6,
+            "office2 stacked: dim, got " .. tostring(c and c.args[1].A))
+        local z1, z2 = slotCall(imgs[1], "SetZOrder"), slotCall(imgs[2], "SetZOrder")
+        assert(z1 and z2 and z2 < z1, "stacked level drawn below the current one")
+    end
     assert(not visible(imgs[3]), "lab not visited: hidden")
     assert(visible(labels[1]) and lastText(labels[1]):find("Office"), "office1 label")
     assert(not visible(labels[2]), "office2 map not found: no label")
