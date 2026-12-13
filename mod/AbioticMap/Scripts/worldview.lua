@@ -112,12 +112,14 @@ function W.PartAt(layers, uu, u, v, z, margin)
     return best
 end
 
--- Layers a fixed map marker (button) belongs to: its own streamed level, or
--- for the persistent level the part holding it (else the nearest layer).
+-- Layers a fixed map marker (button) belongs to: the layer drawn under it
+-- (m.layer, see tools/marker_layers.py), its own streamed level, or for the
+-- persistent level the part holding it (else the nearest layer).
 function W.MarkerLayers(layers, uu, m)
-    if m.level and m.level ~= "Facility" then
+    local own = m.level ~= "Facility" and m.level or nil
+    for _, name in ipairs({ m.layer or own, own }) do
         for i, l in ipairs(layers) do
-            if l.level == m.level then return { i } end
+            if l.level == name then return { i } end
         end
     end
     local p = W.PartAt(layers, uu, m.u, m.v, m.z or 0)

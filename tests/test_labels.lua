@@ -73,4 +73,21 @@ assert(Labels.Fade(100, 2500, 6000) == 1 and Labels.Fade(7000, 2500, 6000) == 0
     and near(Labels.Fade(4250, 2500, 6000), 0.5), "fade")
 assert(near(Labels.Fade(50000, 2500, 6000, 0.6), 0.6) and near(Labels.Fade(4250, 2500, 6000, 0.6), 0.8), "fade floor")
 
+-- Button layers: the layer drawn under it (layer), else its own level, else
+-- for the persistent level the smallest part box around it.
+do
+    local W = dofile("mod/AbioticMap/Scripts/worldview.lua")
+    local ls = {
+        { level = "Facility#1", part = true, u0 = -1000, v0 = -1000, w = 200, h = 200, zmin = -500, zmax = 3000 },
+        { level = "Facility_Office3", u0 = 0, v0 = 0, w = 50, h = 50, zmin = 2000, zmax = 3000 },
+    }
+    local function at(m) return ls[W.MarkerLayers(ls, 10, m)[1]].level end
+    assert(at({ u = 100, v = 100, z = 2500, level = "Facility" }) == "Facility#1", "part box around it")
+    assert(at({ u = 100, v = 100, z = 2500, level = "Facility", layer = "Facility_Office3" }) == "Facility_Office3",
+        "layer drawn under it")
+    assert(at({ u = 100, v = 100, z = 2500, level = "Facility_Office3" }) == "Facility_Office3", "own level")
+    assert(at({ u = 100, v = 100, z = 2500, level = "Facility", layer = "Facility#99" }) == "Facility#1",
+        "unknown layer: as before")
+end
+
 print("test_labels: OK")

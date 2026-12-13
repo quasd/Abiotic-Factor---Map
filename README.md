@@ -52,7 +52,7 @@ Played on Linux. Windows install not yet confirmed; please report issues with `U
 ## Development
 
 - `tests/run.sh`: tests (needs lua5.4).
-- `tools/render_world_map.py` (`--uu 20`), `tools/tram_lines.py`, `tools/map_buttons.py`, `tools/map_quests.py`, `tools/npc_names.py`: regenerate map data; see `--help`.
+- `tools/render_world_map.py` (`--uu 20`), `tools/tram_lines.py`, `tools/map_buttons.py` (then `tools/marker_layers.py`), `tools/map_quests.py`, `tools/npc_names.py`: regenerate map data; see `--help`.
 - Design and research notes: [docs/NOTES.md](docs/NOTES.md).
 
 ## Licence
