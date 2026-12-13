@@ -5,7 +5,7 @@
 #
 # Writes two zips:
 #   dist/AbioticMap-V.zip          the mod, install.sh, INSTALL.md and LICENSE (UE4SS not included)
-#   dist/AbioticMap-V-full.zip     the same plus Win64/: UE4SS v4.0.0, already
+#   dist/AbioticMap-V-full.zip     the same plus Win64/: UE4SS v3.0.1-553-gc68f4f7, already
 #                                  set up for this game (HookLoadMap = 0, mods.txt), with the
 #                                  mod inside. Players copy Win64/ over the game's Win64 folder.
 # Only files tracked by git go in (no visited.lua, waypoints.lua, bed.lua, keypads.lua, deathbags.lua or npcs.lua).

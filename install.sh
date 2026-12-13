@@ -2,7 +2,7 @@
 # Install / uninstall UE4SS + the AbioticMap mod for Abiotic Factor (Steam, Proton).
 #
 #   ./install.sh --dry-run          show exactly what would be done, change nothing
-#   ./install.sh                    install UE4SS v4.0.0 + AbioticMap (also upgrades an older UE4SS it installed)
+#   ./install.sh                    install UE4SS v3.0.1-553-gc68f4f7 + AbioticMap (also replaces another UE4SS version it installed)
 #   ./install.sh --mod-only         update only Mods/AbioticMap (UE4SS already installed)
 #   ./install.sh --uninstall        remove everything this script installed
 #
@@ -13,11 +13,11 @@
 # The script never edits Steam's launch options. Set them yourself (see README).
 set -euo pipefail
 
-# v4.0.0: the first release with the 'Out' parameter registry fix (RE-UE4SS #1452).
-UE4SS_VERSION="v4.0.0"
+# v4.0.0 crashed the game ~8 s after joining a server (2026-12-13, no dump), so 3.0.1 stays.
+UE4SS_VERSION="v3.0.1-553-gc68f4f7"
 UE4SS_ZIP_NAME="UE4SS_${UE4SS_VERSION}.zip"
-UE4SS_URL="https://github.com/UE4SS-RE/RE-UE4SS/releases/download/${UE4SS_VERSION}/${UE4SS_ZIP_NAME}"
-UE4SS_SHA256="251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45"
+UE4SS_URL="https://github.com/UE4SS-RE/RE-UE4SS/releases/download/experimental/${UE4SS_ZIP_NAME}"
+UE4SS_SHA256="2475bd3537f61115607ec2f105da5018f2f783f5b09ab75357c38201974b495f"
 MOD_NAME="AbioticMap"
 MANIFEST_NAME="abiotic-map-install-manifest.txt"
 BACKUP_SUFFIX=".abiotic-map-backup"
@@ -168,7 +168,7 @@ fetch_zip() {
     printf '%s' "$zip"
 }
 
-# Upgrade: remove the files of the UE4SS version this script installed before that the
+# Version change: remove the files of the UE4SS version this script installed before that the
 # new version does not have (the mod and its saved data under Mods/AbioticMap stay).
 # Only when this script installed all of UE4SS (owner=full).
 remove_old_ue4ss() {
@@ -177,7 +177,7 @@ remove_old_ue4ss() {
     [[ "$(sed -n 's/^owner=//p' "$MANIFEST")" == "full" ]] || return 0
     old="$(sed -n 's/^ue4ss=//p' "$MANIFEST")"
     [[ "$old" != "$UE4SS_VERSION" ]] || return 0
-    say "Upgrade UE4SS $old -> $UE4SS_VERSION: remove old files the new version does not ship"
+    say "Replace UE4SS $old -> $UE4SS_VERSION: remove old files the new version does not ship"
     [[ $DRY -eq 1 ]] && listing="$(unzip -Z1 "$LOCAL_ZIP_USED")"   # a dry run extracts nothing
     while IFS= read -r rel; do
         [[ "$rel" == ue4ss/* && "$rel" != "ue4ss/Mods/$MOD_NAME/"* && "$rel" != *..* ]] || continue

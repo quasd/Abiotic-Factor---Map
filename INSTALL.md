@@ -5,7 +5,7 @@ In-game map for Abiotic Factor. Press **M**. Fan-made; not affiliated with Deep 
 Source and issues: https://github.com/quasd/Abiotic-Factor---Map
 
 - Only you need it; other players and the server don't.
-- Uses UE4SS v4.0.0 (earlier: v3.0.1-553-gc68f4f7; it leaks Lua memory, which the mod works around).
+- Tested with UE4SS v3.0.1-553-gc68f4f7.
 - If a game update breaks things, [uninstall](#uninstall).
 
 | Zip | Use when |

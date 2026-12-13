@@ -6,12 +6,13 @@
 - Paks are IoStore (`Content/Paks/pakchunk0-Windows.utoc/.ucas`), unencrypted. Assets were extracted with
   [retoc](https://github.com/trumank/retoc) v0.1.5:
   `retoc to-legacy --no-shaders --no-script-objects --version UE5_4 -f <filter> <Paks> out/`.
-- UE4SS: `UE4SS_v4.0.0.zip` from the RE-UE4SS v4.0.0 release (2026-11-12),
-  sha256 `251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45`. It loads through the
-  `dwmapi.dll` proxy, so Proton needs `WINEDLLOVERRIDES="dwmapi=n,b"`. Same folder layout as before.
-  Until 2026-12-13: `UE4SS_v3.0.1-553-gc68f4f7.zip` ("experimental", sha256 `2475bd35…b495f`); the
-  notes below on 3.0.1 refer to that build. v4.0.0 has the 'Out' table registry fix (#1452).
-  `install.sh` upgrades an install it made: it removes old UE4SS files v4 does not ship.
+- UE4SS: `UE4SS_v3.0.1-553-gc68f4f7.zip` from the RE-UE4SS "experimental" release,
+  sha256 `2475bd3537f61115607ec2f105da5018f2f783f5b09ab75357c38201974b495f`. It loads through the
+  `dwmapi.dll` proxy, so Proton needs `WINEDLLOVERRIDES="dwmapi=n,b"`.
+- UE4SS v4.0.0 (2026-11-12, has the 'Out' table fix #1452) was tried on 2026-12-13: the game closed
+  ~8 s after joining a server, no crash dump, and once `collectgarbage("count")` returned nil inside
+  a game-thread task (Lua does that when called during its own GC). Back on 3.0.1; `install.sh`
+  replaces a UE4SS version it installed (removes old files the other version does not ship).
 
 ## Map data
 

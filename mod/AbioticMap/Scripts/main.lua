@@ -393,7 +393,7 @@ function State.FreeOut(out)
 end
 
 function State.Timed(name, fn, ...)
-    local kb0 = collectgarbage("count")   -- a drop means Lua's GC ran inside (slow log)
+    local kb0 = (collectgarbage("count") or 0)   -- nil while Lua GCs; a drop means Lua's GC ran inside (slow log)
     if kb0 < (State.heapLow or math.huge) then State.heapLow = kb0 end   -- ~ live size after a GC cycle
     local t0 = os.clock()
     State.depth = State.depth + 1
@@ -423,7 +423,7 @@ function State.Timed(name, fn, ...)
             end
             detail = " (" .. table.concat(parts, ", ") .. ")"
         end
-        local kb1 = collectgarbage("count")
+        local kb1 = collectgarbage("count") or kb0
         if kb1 < kb0 - 64 then detail = detail .. string.format(" [lua gc: %.0f -> %.0f KB]", kb0, kb1) end
         Log("slow: %s took %.0f ms%s", name, ms, detail)
     end
@@ -453,7 +453,7 @@ function State.Stat(name, ms)
     end
     -- Lua heap: if it keeps growing, so do the GC pauses (a cache that never shrinks)
     Log("timing %.0f s: %s; lua heap %.0f KB (low %.0f KB)%s", now - State.statsAt, table.concat(parts, "; "),
-        collectgarbage("count"), State.heapLow or 0, State.Census and State.Census() or "")
+        collectgarbage("count") or 0, State.heapLow or 0, State.Census and State.Census() or "")
     State.heapLow = nil
     State.stats, State.statsAt = {}, now
 end
