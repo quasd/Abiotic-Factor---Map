@@ -1798,7 +1798,12 @@ do
     frames(2)                                           -- the new world is noticed
     os.clock = function() return realClock() + 10 end   -- 10 s later, without a stall
     frames(60)
+    os.clock = function() return realClock() + 80 end   -- a minute on: the timing line with the census
+    frames(2)
     os.clock = realClock
+    local census
+    for _, l in ipairs(printed) do if l:find("tables (", 1, true) and l:find("registry %d+ %(newest: ") then census = l end end
+    assert(census, "timing line carries the table census and registry sample")
     assert(hostWidget ~= old, "overlay made ahead while closed")
     assert(not freedTouch, "touched an object of the old world: " .. tostring(freedTouch))
     rawset(oldPC, "__freed", nil); rawset(old, "__freed", nil)

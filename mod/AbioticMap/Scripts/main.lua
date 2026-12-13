@@ -4413,7 +4413,7 @@ end
 -- cheap; "+" marks a count cut short by the budget.
 function State.Census()
     local roots = {
-        { "registry", debug.getregistry() }, { "State", State }, { "Plates", Plates }, { "NPC", NPC },
+        { "State", State }, { "Plates", Plates }, { "NPC", NPC },
         { "Roster", Roster }, { "Track", Track }, { "Beacons", Beacons }, { "Jobs", Jobs },
         { "Bed", Bed }, { "Bag", Bag }, { "Keypads", Keypads }, { "Quests", Quests },
         { "TextScale", TextScale }, { "IconCache", IconCache }, { "Find", { FindCache, FindKeep, FindMiss } },
@@ -4435,7 +4435,28 @@ function State.Census()
         end
         parts[#parts + 1] = string.format("%s %d%s", r[1], n, budget <= 0 and "+" or "")
     end
-    return string.format("; tables (%.1f ms): %s", (os.clock() - t0) * 1000, table.concat(parts, ", "))
+    -- registry: its length, and what its newest 200 entries are (type, metatable
+    -- name or function source); a count that only grows is a leak in UE4SS's refs
+    local reg = debug.getregistry()
+    local len, kinds, order = #reg, {}, {}
+    for i = math.max(1, len - 199), len do
+        local v = reg[i]
+        local k = type(v)
+        if k == "userdata" or k == "table" then
+            local mt = getmetatable(v)
+            local nm = type(mt) == "table" and rawget(mt, "__name")
+            if nm then k = k .. ":" .. tostring(nm) end
+        elseif k == "function" then
+            local info = debug.getinfo(v, "S")
+            k = "function:" .. tostring(info and info.short_src):match("[^/\\]*$") .. ":" .. tostring(info and info.linedefined)
+        end
+        if not kinds[k] then kinds[k] = 0; order[#order + 1] = k end
+        kinds[k] = kinds[k] + 1
+    end
+    local rk = {}
+    for _, k in ipairs(order) do rk[#rk + 1] = k .. " " .. kinds[k] end
+    return string.format("; tables (%.1f ms): %s; registry %d (newest: %s)", (os.clock() - t0) * 1000,
+        table.concat(parts, ", "), len, table.concat(rk, ", "))
 end
 
 if Plates.on or Beacons.On() or (WorldOn() and (Config.WorldMapReveal or "visited") == "visited")
