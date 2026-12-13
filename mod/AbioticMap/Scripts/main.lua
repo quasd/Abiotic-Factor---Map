@@ -380,6 +380,18 @@ function State.Mark(name)
     local p = State.prof
     if p then p[#p + 1] = name; p[#p + 1] = os.clock() end
 end
+-- UE4SS 3.0.1 keeps a registry reference to the 'Out' parameter table of every
+-- UFunction call (LineTraceSingle's hit, GetAllActorsOfClass's list, ...) and never
+-- drops it (fixed upstream, RE-UE4SS #1452): the tables and all in them pile up,
+-- ~10 MB of Lua heap a minute, and Lua's GC pauses grow with it. Right after the
+-- call that reference is the registry's last entry: drop it (a fixed UE4SS left
+-- none, so then nothing matches).
+function State.FreeOut(out)
+    local reg = debug.getregistry()
+    local n = #reg
+    if n > 0 and rawequal(reg[n], out) then reg[n] = nil end
+end
+
 function State.Timed(name, fn, ...)
     local kb0 = collectgarbage("count")   -- a drop means Lua's GC ran inside (slow log)
     if kb0 < (State.heapLow or math.huge) then State.heapLow = kb0 end   -- ~ live size after a GC cycle
@@ -594,6 +606,7 @@ function Track.Actors(cls)
     local ok, err = pcall(function()
         Find("/Script/Engine.Default__GameplayStatics"):GetAllActorsOfClass(GetLocalPC(), c, out)
     end)
+    State.FreeOut(out)
     if not ok then return nil, err end
     State.Mark("track list")
     for _, v in ipairs(out) do
@@ -711,6 +724,7 @@ local function FloorObject(pawn)
         return KSL:LineTraceSingle(pawn, { X = loc.X, Y = loc.Y, Z = loc.Z },
             { X = loc.X, Y = loc.Y, Z = loc.Z - 5000.0 }, 0, false, {}, 0, hit, true, col, col, 0.0)
     end)
+    State.FreeOut(hit)
     if ok and wasHit then
         pcall(function() obj = hit.HitObjectHandle.ReferenceObject:Get() end)
         if not Valid(obj) then pcall(function() obj = hit.Component:Get() end) end
@@ -3363,6 +3377,7 @@ local function ProjectToScreen(pc, cam, p, pxW, pxH)
         local ok, res = pcall(function()
             return pc:ProjectWorldLocationToScreen({ X = p.x, Y = p.y, Z = p.z }, out, false)
         end)
+        State.FreeOut(out)
         if ok and type(out.X) == "number" and type(out.Y) == "number" then
             if Plates.engine == nil then
                 Plates.engine = true
@@ -3391,6 +3406,7 @@ local function Occluded(pawn, target, cam, head, dist)
         return KSL:LineTraceSingle(pawn, { X = cam.x, Y = cam.y, Z = cam.z }, { X = head.x, Y = head.y, Z = head.z },
             0, false, {}, 0, hit, true, NO_COLOR, NO_COLOR, 0.0)
     end)
+    State.FreeOut(hit)
     if not ok then
         Plates.traceOk = false
         Log("nameplates: line trace failed, occlusion test off: %s", tostring(res))
@@ -3533,7 +3549,9 @@ function Beacons.Refresh(pc, pawn)
             end
             local p = Beacons.Spot(wp, loc)
             if not tag.p or math.abs(tag.p.x - p.x) + math.abs(tag.p.y - p.y) + math.abs(tag.p.z - p.z) > 10 then
-                tag.comp:K2_SetWorldLocation({ X = p.x, Y = p.y, Z = p.z }, false, {}, true)
+                local sweep = {}
+                tag.comp:K2_SetWorldLocation({ X = p.x, Y = p.y, Z = p.z }, false, sweep, true)
+                State.FreeOut(sweep)
                 tag.p = p
             end
             Beacons.Style(tag, Beacons.Text(i, wp, loc), Beacons.size)
@@ -3827,6 +3845,7 @@ function State.Sky.AfterHitch(gap)
         local cls = Find("/Script/Engine.SkyLight")
         local out = {}
         Find("/Script/Engine.Default__GameplayStatics"):GetAllActorsOfClass(pc, cls, out)
+        State.FreeOut(out)
         for _, v in ipairs(out) do
             local okg, a = pcall(function() return v:get() end)
             if not okg then a = v end

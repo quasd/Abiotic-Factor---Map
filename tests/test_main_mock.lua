@@ -283,8 +283,11 @@ local tracked = {
 for path in pairs(tracked) do
     known[path] = MockObj("Class " .. path, { __list = tracked[path] })
 end
+-- UE4SS 3.0.1 leaves a registry reference to each 'Out' parameter table
+local function KeepOut(out) local reg = debug.getregistry(); reg[#reg + 1] = out end
 known["/Script/Engine.Default__GameplayStatics"].GetAllActorsOfClass = function(_, ctx, cls, out)
     assert(ctx, "needs a world context")
+    KeepOut(out)
     if World.noActorList then error("GetAllActorsOfClass unavailable") end
     for _, o in ipairs(World[rawget(cls, "__list")] or {}) do
         if not rawget(o, "__dead") then out[#out + 1] = { get = function() return o end } end
@@ -686,6 +689,7 @@ do
     known["/Script/Engine.Default__KismetSystemLibrary"].LineTraceSingle =
         function(_, ctx, from, to, channel, complex, ignore, dbg, hit, ignoreSelf)
             assert(ctx == pawn and ignoreSelf == true and type(hit) == "table", "trace args")
+            KeepOut(hit)
             if not World.wall then return false end
             hit.Distance = 100
             return true
@@ -1835,6 +1839,9 @@ do
     for _, c in pairs(findCalls) do total = total + c end
     assert(worst <= 4 and total <= 40, string.format("StaticFindObject: %d calls, %d of %s", total, worst, tostring(wp)))
 end
+
+-- The 'Out' tables UE4SS 3.0.1 keeps in the registry were dropped again
+assert(#debug.getregistry() < 10, "registry grew: " .. #debug.getregistry() .. " entries")
 
 -- No refresh errors were logged
 for _, s in ipairs(printed) do

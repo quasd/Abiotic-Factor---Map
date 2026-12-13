@@ -236,3 +236,11 @@ Each UE4SS call costs ~30 µs, so the mod's cost is the number of calls. Measure
 - `GetLocalPC` takes the controller from the tick hook's context instead of FindAllOf.
 - Layer PNGs are palette PNGs (`tools/palette_png.py`, libimagequant, no dither): ~5× faster to decode, 4.5 → 1.9 MB.
 - `Config.LogTimings`: one `timing 60 s: name n x avg max M (k >= 8)` line a minute. Slow lines (≥ 8 ms) list their sections.
+
+## Lua heap leak: UE4SS keeps 'Out' parameter tables (fixed 2026-12-13)
+
+- Symptom: Lua heap low point rose ~10 MB a minute; GC pauses grew (level fix, nameplates slow lines).
+- Cause: UE4SS 3.0.1 takes a registry ref (`luaL_ref`) to every 'Out' table passed to a UFunction and never releases it (fixed upstream in RE-UE4SS #1452). Mostly `LineTraceSingle` hit results (nameplate occlusion, floor trace) and `GetAllActorsOfClass` lists.
+- Found with the minute timing line: `lua heap N KB (low M KB)`, table census, `registry N (newest: ...)`.
+- Fix: `State.FreeOut(out)` right after each such call drops the registry's last entry if it is that table. On a fixed UE4SS nothing matches, so it does nothing.
+- New calls with an 'Out' table must call `State.FreeOut`.
