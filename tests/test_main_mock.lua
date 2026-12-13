@@ -1241,7 +1241,10 @@ do
         local janet = npc("NarrativeNPC_Human_ParentBP_C", 2, -2600,
             { NarrativeState = 0, NarrativeNPC_ConversationRow = { RowName = FName("Janet_Offices") } })
         local trader = npc("NarrativeNPC_Human_TRADER_C", 3, 2800, { NarrativeState = 0 })
-        World.npcs = { abe, janet, trader }
+        -- an NPC not placed yet reads as the world origin: never marked
+        local ghost = npc("NarrativeNPC_MarionTrader_C", 4, 0, { NarrativeState = 2 })
+        rawset(ghost, "K2_GetActorLocation", function() return { X = 0, Y = 0, Z = 0 } end)
+        World.npcs = { abe, janet, trader, ghost }
         step()
         assert(shown() == "", "NPCs not talked to are not shown: " .. shown())
         rawset(abe, "NarrativeState", 2)   -- FirstContactMade

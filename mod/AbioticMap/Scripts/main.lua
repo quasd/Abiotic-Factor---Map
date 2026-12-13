@@ -165,11 +165,16 @@ local Bag = {
     class = "Abiotic_PlayerCorpse_C",
     key = nil, n = 0,
 }
+-- The world origin is what the game reports for an unset location or an actor
+-- not placed yet; nothing real is marked there.
+function Bag.Origin(x, y, z)
+    return math.abs(tonumber(x) or 0) + math.abs(tonumber(y) or 0) + math.abs(tonumber(z) or 0) < 1
+end
 for key, t in pairs(LoadTableFile(Bag.path)) do
     if type(key) == "string" and type(t) == "table" then
         local wt = { spots = {} }
         for _, b in ipairs(type(t.spots) == "table" and t.spots or {}) do
-            if type(b) == "table" and tonumber(b.x) and tonumber(b.y) then
+            if type(b) == "table" and tonumber(b.x) and tonumber(b.y) and not Bag.Origin(b.x, b.y, b.z) then
                 wt.spots[#wt.spots + 1] = { x = tonumber(b.x), y = tonumber(b.y), z = tonumber(b.z) or 0, t = 0 }
             end
         end
@@ -197,7 +202,8 @@ for key, t in pairs(LoadTableFile(NPC.path)) do
     if type(key) == "string" and type(t) == "table" then
         local wt = {}
         for id, e in pairs(t) do
-            if type(id) == "string" and type(e) == "table" and tonumber(e.x) and tonumber(e.y) then
+            if type(id) == "string" and type(e) == "table" and tonumber(e.x) and tonumber(e.y)
+                    and not Bag.Origin(e.x, e.y, e.z) then
                 wt[id] = { name = tostring(e.name or "?"), x = tonumber(e.x), y = tonumber(e.y),
                     z = tonumber(e.z) or 0, vendor = e.vendor == true, met = e.met == true }
             end
@@ -998,7 +1004,7 @@ function Bag.DeathLocation(pawn)
         x, y, z = l.X, l.Y, l.Z
     end)
     if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return nil end
-    if x ~= x or y ~= y or math.abs(x) + math.abs(y) + math.abs(z) < 1 then return nil end
+    if x ~= x or y ~= y or Bag.Origin(x, y, z) then return nil end
     return { x = x, y = y, z = z }
 end
 
@@ -1018,7 +1024,7 @@ function Bag.Corpses(pawn)
             pcall(function() l = c:K2_GetActorLocation() end)
             pcall(function() looted = c.Looted end)
             pcall(function() name = ToStr(c.PlayerName) end)
-            if l then
+            if l and not Bag.Origin(l.X, l.Y, l.Z) then
                 out[#out + 1] = { x = l.X, y = l.Y, z = l.Z, looted = looted == true,
                     mine = name ~= nil and name == me and me ~= "Player" }
             end
@@ -1163,7 +1169,7 @@ function NPC.Read(a, list)
     end
     local l, state, dead
     pcall(function() l = a:K2_GetActorLocation() end)
-    if not l then return nil end
+    if not l or Bag.Origin(l.X, l.Y, l.Z) then return nil end   -- not placed (yet)
     pcall(function() state = tonumber(a.NarrativeState) end)
     pcall(function() dead = a.IsDead == true end)
     return { id = s.id, name = s.name, x = l.X, y = l.Y, z = l.Z, vendor = s.vendor, state = state, dead = dead,
